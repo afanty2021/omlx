@@ -4218,7 +4218,11 @@ def _vlm_mtp_recipe_problem(entry, draft_id: str) -> str | None:
     draft_type = draft.get("model_type")
     if target_type in ("gemma4", "gemma4_unified", "gemma4_text"):
         compatible = draft_type in ("gemma4_assistant", "gemma4_unified_assistant")
-    elif target_type.startswith(("qwen3_5", "qwen3_6", "qwen3_8")):
+    elif target_type.startswith(("qwen3_5", "qwen3_6", "qwen3_8")) or (
+        target_type == "prism_hadamard_qwen35"
+    ):
+        # prism_hadamard_qwen35 (Ternary Bonsai) keeps the qwen3_5 text stack,
+        # so the qwen3_5_mtp drafter is the compatible MTP head format.
         compatible = draft_type == "qwen3_5_mtp"
     else:
         compatible = False
