@@ -844,16 +844,21 @@ def _patch_outer_model(q35: Any) -> None:
     cls._omlx_mtp_patched = True
 
     if not getattr(cls, "_omlx_mtp_norm_repair_patched", False):
-        original_load_weights = cls.load_weights
-
         def load_weights(self, weights, strict=True):
+            import mlx.nn as nn
+
             from .norm_repair import repair_legacy_head_norms
 
             try:
                 weights, _ = repair_legacy_head_norms(weights)
             except Exception:
                 logger.warning("MTP head-norm repair failed", exc_info=True)
-            return original_load_weights(self, weights, strict=strict)
+            # Resolve the base implementation at call time: process-wide
+            # wrappers (the oQh load hook, bonsai t5 patch) may rebind
+            # nn.Module.load_weights after this patch is applied. Capturing
+            # cls.load_weights here froze the stock path and silently
+            # bypassed every later base-class wrapper.
+            return nn.Module.load_weights(self, weights, strict=strict)
 
         cls.load_weights = load_weights
         cls._omlx_mtp_norm_repair_patched = True
