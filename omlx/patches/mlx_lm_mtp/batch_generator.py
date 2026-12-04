@@ -25,6 +25,7 @@ from types import SimpleNamespace
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from omlx.prefill_progress import get_prefill_tracker
+from omlx.utils.sampling import fused_topk_logprobs
 
 from . import cache_rollback as _rollback_mod
 from . import context_copy as _context_copy
@@ -581,8 +582,6 @@ def _mtp_common_eligible(gen_batch: Any) -> bool:
     uids = getattr(gen_batch, "uids", None)
     if uids is None or len(uids) == 0:
         return False
-    if _has_grammar_processors(gen_batch):
-        return False
     # XTC changes the target distribution but is absent from acceptance math.
     # Resolve each active row's sampler because the generator is reused.
     return not _has_xtc_sampler(gen_batch)
@@ -735,6 +734,8 @@ def _is_mtp_batch_eligible(gen_batch: Any) -> bool:
     uids = getattr(gen_batch, "uids", None)
     if uids is None or len(uids) <= 1:
         return False
+    if _has_grammar_processors(gen_batch):
+        return False
     if not _allows_new_mtp_activation(gen_batch, "_omlx_mtp_batch_state"):
         return False
     return True
@@ -768,13 +769,13 @@ def _ineligibility_reason(gen_batch: Any) -> str:
     if len(uids) != 1:
         if not _model_supports_batch_mtp(gen_batch.model):
             return "this model supports single-request Lightning MTP only"
+        if _has_grammar_processors(gen_batch):
+            return "grammar-constrained decoding is single-request only"
         if not _allows_new_mtp_activation(gen_batch, "_omlx_mtp_batch_state"):
             return "pending prompt work may still merge into this batch"
         return ""
     if not _allows_new_mtp_activation(gen_batch, "_omlx_mtp_state"):
         return "pending prompt work may still merge into this singleton batch"
-    if _has_grammar_processors(gen_batch):
-        return "grammar-constrained decoding uses GenerationBatch._step hooks"
     return ""
 
 
@@ -1047,7 +1048,6 @@ def _proc_list(gen_batch: Any) -> Optional[List[Any]]:
 
 
 def _has_grammar_processors(gen_batch: Any) -> bool:
-    """True when MTP would bypass grammar state advanced by scheduler._step."""
     processors_by_seq = getattr(gen_batch, "logits_processors", None)
     if not processors_by_seq:
         return False
@@ -1776,6 +1776,12 @@ def _accept_lp_for(sampler, lp):
         apply_top_p_top_k,
     )
 
+    fused_density = getattr(sampler, "_mtp_sampling_density", None)
+    if callable(fused_density):
+        top_k = int(getattr(sampler, "top_k", 0) or 0)
+        if 0 < top_k < lp.shape[-1]:
+            return fused_density(lp)
+
     temp = float(getattr(sampler, "temp", 0.0) or 0.0)
     if temp == 0.0:
         # Greedy / unknown sampler — raw lp is the acceptance distribution.
@@ -1818,15 +1824,9 @@ def _sample_draft_sparse(sampler, lp, top_k: int):
     """
     import mlx.core as mx
 
-    from omlx.utils.sampling import top_k_indices
-
     top_p = float(getattr(sampler, "top_p", 0.0) or 0.0)
     temp = float(sampler.temp)
-    ids = top_k_indices(lp, top_k)
-    vals = mx.take_along_axis(lp, ids, axis=-1).astype(mx.float32)
-    order = mx.argsort(-vals, axis=-1)
-    vals = mx.take_along_axis(vals, order, axis=-1)
-    ids = mx.take_along_axis(ids, order, axis=-1)
+    ids, vals = fused_topk_logprobs(lp, top_k, normalize=False)
     if 0.0 < top_p < 1.0:
         probs = mx.exp(vals)
         vals = mx.where(mx.cumsum(probs, axis=-1) - probs < top_p, vals, -float("inf"))
@@ -4001,7 +4001,12 @@ def _feed_next_main_to_standard(
         )
         if drafter is not None:
             drafter.observe(gen_batch.uids, captured)
-        if retain_head and state.chain and state.head_history_primed:
+        if (
+            retain_head
+            and state.chain
+            and state.head_history_primed
+            and _dspark_host(gen_batch.model) is None
+        ):
             if not state.head_clone:
                 _mtp_head_trim_to(state.mtp_cache, state.hist_offset)
             _prompt_priming.retain_parked_head_history(
@@ -4307,7 +4312,7 @@ def _sparse_top_k(sampler) -> int:
 
 
 def _stochastic_verify_tokens_sparse(
-    sampler, combined_lp, drafts, draft_accept_lps, top_k
+    sampler, combined_lp, drafts, draft_accept_lps, top_k, *, normalize: bool = False
 ):
     """``_stochastic_verify_tokens`` on the target's top-k support only.
 
@@ -4318,15 +4323,9 @@ def _stochastic_verify_tokens_sparse(
     """
     import mlx.core as mx
 
-    from omlx.utils.sampling import top_k_indices
-
     top_p = float(getattr(sampler, "top_p", 0.0) or 0.0)
     temp = float(sampler.temp)
-    ids = top_k_indices(combined_lp, top_k)
-    vals = mx.take_along_axis(combined_lp, ids, axis=-1).astype(mx.float32)
-    order = mx.argsort(-vals, axis=-1)
-    vals = mx.take_along_axis(vals, order, axis=-1)
-    ids = mx.take_along_axis(ids, order, axis=-1)
+    ids, vals = fused_topk_logprobs(combined_lp, top_k, normalize=normalize)
     if 0.0 < top_p < 1.0:
         probs = mx.exp(vals)
         vals = mx.where(mx.cumsum(probs, axis=-1) - probs < top_p, vals, -float("inf"))
@@ -4809,16 +4808,27 @@ def _run_verify_cycle_chain(
         # ONE host sync (mirrors the greedy path's sync structure).
         host = stochastic_result
         if host is None:
-            result = _verify_stochastic(
-                sampler,
-                combined_lp,
-                state.drafts,
-                state.draft_accept_lps,
-                # A fast-path miss would also discard the queued pre-draft.
-                allow_nucleus=not (
-                    can_predraft and callable(getattr(drafter, "predraft", None))
-                ),
-            )
+            sparse_k = _sparse_top_k(sampler)
+            if sparse_k and k > 0:
+                packet = _stochastic_verify_tokens_sparse(
+                    sampler,
+                    rows,
+                    state.drafts,
+                    state.draft_accept_lps,
+                    sparse_k,
+                    normalize=True,
+                )
+                result = mx.concatenate([packet, mx.ones((1,), dtype=mx.int32)])
+            else:
+                result = _verify_stochastic(
+                    sampler,
+                    combined_lp,
+                    state.drafts,
+                    state.draft_accept_lps,
+                    allow_nucleus=not (
+                        can_predraft and callable(getattr(drafter, "predraft", None))
+                    ),
+                )
             if can_predraft:
                 m_arr = result[:1]
                 anchor = mx.where(
