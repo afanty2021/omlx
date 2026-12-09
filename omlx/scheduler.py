@@ -14991,19 +14991,8 @@ class Scheduler:
                         if final_segment and stop_prefix_chars is None:
                             output.new_text += final_segment
 
-                    # Decode full output with error handling
-                    try:
-                        output.output_text = self.tokenizer.decode(request.output_token_ids)
-                    except (UnicodeDecodeError, UnicodeError) as e:
-                        logger.warning(
-                            f"UTF-8 decode error for final output: {e}, "
-                            f"using fallback decoding with replacement"
-                        )
-                        # Fallback: decode with errors='replace' to handle undecodeable sequences
-                        output.output_text = self.tokenizer.decode(
-                            request.output_token_ids,
-                            errors='replace'
-                        )
+                    # Decode full output
+                    output.output_text = self.tokenizer.decode(request.output_token_ids)
                     request.output_text = output.output_text
 
                 # Finalization may release a parser marker or incomplete UTF-8
