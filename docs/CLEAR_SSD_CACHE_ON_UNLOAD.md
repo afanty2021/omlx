@@ -62,10 +62,9 @@ omlx serve --model-dir ~/models
 
 当 `clear_ssd_cache_on_unload` 启用时：
 
-1. 模型卸载前，系统会清理该模型的 SSD cache
-2. 清理在引擎停止之前执行，避免 cache 干扰
-3. 清理操作是异步的，不会阻塞模型卸载流程
-4. 如果清理失败，会记录警告但不会影响模型卸载
+1. 引擎停止之后，系统会清理该模型的 SSD cache（`stop()` 内部会先把 hot cache 里尚未落盘的块 flush 到 SSD，清理排在它之后才能删干净）
+2. 清理在事件循环之外执行，卸载流程会等它完成
+3. 如果清理失败，会记录警告但不会影响模型卸载
 
 ## 性能影响
 
@@ -175,9 +174,8 @@ async def _stop_and_unload_engine(self, model_id: str) -> None:
 ### 错误处理
 
 ```python
+# ssd_manager 已在“清理时机”里于 stop 之前捕获
 try:
-    # 通过现成的 _resolve_scheduler_from_engine 拿 scheduler，
-    # 再读 paged_ssd_cache_manager
     deleted = await asyncio.to_thread(ssd_manager.clear)
 except Exception as e:
     # 记录警告但不中断卸载流程
