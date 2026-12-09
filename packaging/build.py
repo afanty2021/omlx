@@ -283,6 +283,9 @@ def build_local_wheels(source_toml: Path | None = None):
        venvstacks.toml emitted by `_generate_venvstacks_toml`)
     2. Builds wheels via pip
     3. Returns a mapping of package_name -> version for toml rewriting
+
+    Sdist-only dependencies (packages with no pre-built wheel on PyPI) are
+    handled separately by _lock_with_sdist_retry() during the lock step.
     """
     print("\n[0/4] Building wheels for git packages...")
 
@@ -321,6 +324,61 @@ def build_local_wheels(source_toml: Path | None = None):
 
     print(f"  ✓ {len(version_map)} wheel(s) built in {WHEELS_DIR}")
     return version_map
+
+
+def _lock_with_sdist_retry(lock_cmd: list, max_retries: int = 10):
+    """Run venvstacks lock, auto-building wheels for sdist-only packages.
+
+    When uv fails with "has no usable wheels", extract the package name,
+    build a wheel locally into _wheels/, and retry. Repeats up to
+    max_retries times to handle transitive sdist-only dependencies.
+    """
+    built = set()
+    for attempt in range(max_retries):
+        result = subprocess.run(
+            lock_cmd, capture_output=True, text=True,
+        )
+        if result.returncode == 0:
+            if result.stdout:
+                print(result.stdout, end="")
+            return
+
+        stderr = result.stderr or ""
+        stdout = result.stdout or ""
+        combined = stderr + stdout
+
+        # Pattern: "Because <pkg>==<ver> has no usable wheels"
+        match = re.search(
+            r"Because\s+(\S+)==\S+\s+has no usable wheels", combined
+        )
+        if not match:
+            # Not a sdist-only failure — print output and abort
+            if stdout:
+                print(stdout, end="")
+            if stderr:
+                print(stderr, end="", file=sys.stderr)
+            print(f"  ✗ Command failed with code {result.returncode}")
+            sys.exit(1)
+
+        pkg = match.group(1)
+        if pkg in built:
+            # Already tried this package, something else is wrong
+            if stdout:
+                print(stdout, end="")
+            if stderr:
+                print(stderr, end="", file=sys.stderr)
+            print(f"  ✗ Already built {pkg} but lock still fails")
+            sys.exit(1)
+
+        print(f"  sdist-only dependency detected: {pkg}, building wheel...")
+        if not _build_sdist_wheel(pkg):
+            print(f"  ✗ Failed to build wheel for {pkg}")
+            sys.exit(1)
+        built.add(pkg)
+        print(f"  Retrying lock (attempt {attempt + 2})...")
+
+    print(f"  ✗ Lock still failing after {max_retries} sdist wheel builds")
+    sys.exit(1)
 
 
 def _find_wheel_for_package(pkg_name: str) -> Path | None:
@@ -628,6 +686,8 @@ def build_venvstacks():
         local_wheels_args = ["--local-wheels", str(WHEELS_DIR)]
 
     # Step 3: Lock environments (always re-lock to match current wheels)
+    # If lock fails due to sdist-only packages (no pre-built wheel on PyPI),
+    # _lock_with_sdist_retry() builds them locally and retries automatically.
     print("\n  Locking environments...")
     lock_cmd = venvstacks_cmd + [
         "lock",
@@ -638,7 +698,7 @@ def build_venvstacks():
         lock_cmd += ["--reset-lock", "*"]
     else:
         lock_cmd += ["--if-needed"]
-    run_cmd(lock_cmd)
+    _lock_with_sdist_retry(lock_cmd)
 
     # Step 4: Build environments
     print("\n  Building environments (this may take a while)...")
