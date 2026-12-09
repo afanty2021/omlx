@@ -1535,7 +1535,7 @@
   "modal.model_settings.trust_remote_code_hint": "Permite que o repositório do modelo execute Python arbitrário ao carregar. Ative apenas para publicadores confiáveis.",
   "modal.model_settings.embedding_audio": "Entrada de áudio",
   "modal.model_settings.embedding_audio_hint": "Carrega o codificador de áudio para que /v1/embeddings aceite itens de áudio. Usa mais memória mesmo em solicitações só de texto. Aplicado após recarregar o modelo.",
-  "modal.model_settings.dump_requests": "Dumpar requisições",
+  "modal.model_settings.dump_requests": "Dump de requisições",
   "modal.model_settings.dump_requests_hint": "Grava o corpo de cada requisição de chat completion deste modelo no diretório de logs, em chat-requests/, para replay offline. Os arquivos não são rotacionados; exclua-os ao terminar.",
   "modal.model_settings.embedding_audio_max_seconds": "Duração máxima de áudio (s)",
   "modal.model_settings.embedding_audio_max_seconds_hint": "Áudio mais longo é cortado nesta duração. Deixe vazio para 30 s. O contexto do modelo limita a cerca de 5 minutos.",
