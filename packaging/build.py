@@ -225,6 +225,7 @@ def _wheel_pkg_name(whl_path: Path) -> str:
     return whl_path.stem.split("-")[0].replace("_", "-").lower()
 
 
+
 def _find_target_python() -> str:
     """Find a Python interpreter matching the venvstacks target version.
 
@@ -287,7 +288,7 @@ def build_local_wheels(source_toml: Path | None = None):
     Sdist-only dependencies (packages with no pre-built wheel on PyPI) are
     handled separately by _lock_with_sdist_retry() during the lock step.
     """
-    print("\n[0/4] Building wheels for git packages...")
+    print("\n[0/4] Building local wheels...")
 
     if source_toml is None:
         source_toml = SCRIPT_DIR / "_venvstacks_resolved.toml"
@@ -295,15 +296,12 @@ def build_local_wheels(source_toml: Path | None = None):
             source_toml = SCRIPT_DIR / "venvstacks.toml"
     git_reqs = _parse_git_requirements(source_toml)
 
-    if not git_reqs:
-        print("  No git requirements found, skipping.")
-        return {}
-
     # Clean and recreate wheels dir for fresh builds
     if WHEELS_DIR.exists():
         shutil.rmtree(WHEELS_DIR)
     WHEELS_DIR.mkdir(parents=True)
 
+    # Build wheels from git-pinned packages
     for full_req, git_url in git_reqs:
         pkg_name = full_req.split("@")[0].strip()
         print(f"  Building wheel for {pkg_name} ...")
@@ -314,15 +312,22 @@ def build_local_wheels(source_toml: Path | None = None):
             "-w", str(WHEELS_DIR),
         ])
 
-    # Build version mapping from built wheels
+    # Build version mapping from git-pinned wheels only
+    # (used for rewriting venvstacks.toml git URLs to local file:// paths)
+    git_pkg_names = {
+        full_req.split("@")[0].strip().lower().replace("-", "_")
+        for full_req, _ in git_reqs
+    }
     version_map = {}
     for whl in WHEELS_DIR.glob("*.whl"):
         name = _wheel_pkg_name(whl)
         version = _wheel_version(whl)
-        version_map[name] = version
+        if name.replace("-", "_") in git_pkg_names:
+            version_map[name] = version
         print(f"    {name} == {version}")
 
-    print(f"  ✓ {len(version_map)} wheel(s) built in {WHEELS_DIR}")
+    total = len(list(WHEELS_DIR.glob("*.whl")))
+    print(f"  ✓ {total} wheel(s) built in {WHEELS_DIR}")
     return version_map
 
 
