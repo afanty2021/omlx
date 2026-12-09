@@ -14,6 +14,7 @@ from fastapi import HTTPException
 
 import omlx.server  # noqa: F401 - ensure server module is imported first
 from omlx.admin import routes as admin_routes
+from omlx.api import ChatCompletionRequest, Message
 from omlx.engine_pool import EngineEntry, EnginePool
 from omlx.model_settings import ModelSettings
 
@@ -366,6 +367,65 @@ async def test_qwen_ane_prefill_settings_are_persisted():
     assert settings.qwen35_ane_prefill_gdn_fraction == 0.50
     assert settings.qwen35_ane_prefill_gdn_max_layers == 48
     assert result["requires_reload"] is False
+
+
+@pytest.mark.asyncio
+async def test_dump_requests_persists_without_reload():
+    pool, entry = _failed_pool()
+    settings = ModelSettings()
+
+    result = await _update_settings(
+        pool,
+        settings,
+        admin_routes.ModelSettingsRequest(dump_requests=True),
+    )
+
+    assert settings.dump_requests is True
+    assert result["requires_reload"] is False
+
+
+def _dump_request():
+    return ChatCompletionRequest(
+        model="ling",
+        messages=[Message(role="user", content="hello")],
+        temperature=0.5,
+    )
+
+
+def test_dump_chat_request_writes_body(tmp_path):
+    request = _dump_request()
+    state = MagicMock()
+    state.global_settings.logging.get_log_dir.return_value = tmp_path
+    ms = ModelSettings(dump_requests=True)
+
+    with (
+        patch.object(omlx.server._server_state, "global_settings", state.global_settings),
+        patch.object(
+            omlx.server, "get_model_settings_for_request", return_value=ms
+        ),
+    ):
+        omlx.server._dump_chat_request(request)
+
+    dumps = list((tmp_path / "chat-requests").glob("*.json"))
+    assert len(dumps) == 1
+    assert json.loads(dumps[0].read_text()) == request.model_dump(mode="json")
+
+
+def test_dump_chat_request_skips_when_disabled(tmp_path):
+    state = MagicMock()
+    state.global_settings.logging.get_log_dir.return_value = tmp_path
+
+    with (
+        patch.object(omlx.server._server_state, "global_settings", state.global_settings),
+        patch.object(
+            omlx.server,
+            "get_model_settings_for_request",
+            return_value=ModelSettings(),
+        ),
+    ):
+        omlx.server._dump_chat_request(_dump_request())
+
+    assert not (tmp_path / "chat-requests").exists()
 
 
 def _idle_engine() -> MagicMock:

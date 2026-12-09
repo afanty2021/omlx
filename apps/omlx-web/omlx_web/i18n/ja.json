@@ -1535,6 +1535,8 @@
   "modal.model_settings.trust_remote_code_hint": "Lets the model repo run arbitrary Python at load. Only enable for trusted publishers.",
   "modal.model_settings.embedding_audio": "音声入力",
   "modal.model_settings.embedding_audio_hint": "音声エンコーダーを読み込み、/v1/embeddings で音声項目を受け付けます。テキストのみのリクエストでもメモリ使用量が増えます。モデルの再読み込み後に適用されます。",
+  "modal.model_settings.dump_requests": "Dump Requests",
+  "modal.model_settings.dump_requests_hint": "Write every chat completion request body for this model to the log directory under chat-requests/, for offline replay. Files are not rotated; delete them when done.",
   "modal.model_settings.embedding_audio_max_seconds": "最大音声長（秒）",
   "modal.model_settings.embedding_audio_max_seconds_hint": "これより長い音声はこの長さで切り詰められます。空欄の場合は30秒です。モデルのコンテキストにより上限は約5分です。",
   "modal.model_settings.chat_template_kwargs": "チャットテンプレート引数",

@@ -1535,6 +1535,8 @@
   "modal.model_settings.trust_remote_code_hint": "Umožňuje repozitáři modelu při načtení spustit libovolný Python. Povolte jen pro důvěryhodné zdroje.",
   "modal.model_settings.embedding_audio": "Zvukový vstup",
   "modal.model_settings.embedding_audio_hint": "Načte zvukový kodér, aby /v1/embeddings přijímal zvukové položky. Využívá více paměti i u čistě textových požadavků. Projeví se po opětovném načtení modelu.",
+  "modal.model_settings.dump_requests": "Dump Requests",
+  "modal.model_settings.dump_requests_hint": "Write every chat completion request body for this model to the log directory under chat-requests/, for offline replay. Files are not rotated; delete them when done.",
   "modal.model_settings.embedding_audio_max_seconds": "Max. délka zvuku (s)",
   "modal.model_settings.embedding_audio_max_seconds_hint": "Delší zvuk se ořízne na tuto délku. Ponechte prázdné pro 30 s. Kontext modelu ji omezuje přibližně na 5 minut.",
   "modal.model_settings.chat_template_kwargs": "Parametry šablony chatu",

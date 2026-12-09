@@ -5170,6 +5170,27 @@ def _apply_preserve_thinking_default(
         merged_ct_kwargs["preserve_thinking"] = True
 
 
+def _dump_chat_request(request: ChatCompletionRequest) -> None:
+    """Write the request body to {log_dir}/chat-requests/ for offline replay."""
+    ms = get_model_settings_for_request(request.model)
+    if ms is None or not ms.dump_requests:
+        return
+    settings = _server_state.global_settings
+    dump_dir = settings.logging.get_log_dir(settings.base_path) / "chat-requests"
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+    slug = "".join(c if c.isalnum() else "_" for c in request.model)
+    path = dump_dir / f"{stamp}_{uuid.uuid4().hex[:8]}_{slug}.json"
+    try:
+        dump_dir.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(request.model_dump(mode="json"), ensure_ascii=False),
+            encoding="utf-8",
+        )
+    except OSError as e:
+        # A failed capture must not fail the request it captures.
+        logger.warning(f"Failed to dump chat request for {request.model}: {e}")
+
+
 @app.post("/v1/chat/completions")
 async def create_chat_completion(
     request: ChatCompletionRequest,
@@ -5196,6 +5217,7 @@ async def create_chat_completion(
     ```
     """
     _reject_lone_surrogates(request)
+    _dump_chat_request(request)
     # Log incoming request summary at debug, message content at trace
     logger.debug(
         f"Chat completion request received: model={request.model}, "

@@ -1535,6 +1535,8 @@
   "modal.model_settings.trust_remote_code_hint": "允許模型儲存庫在載入時執行任意 Python 程式碼。請僅對信任的發佈者啟用。",
   "modal.model_settings.embedding_audio": "音訊輸入",
   "modal.model_settings.embedding_audio_hint": "載入音訊編碼器，讓 /v1/embeddings 接受音訊項目。即使只傳送文字也會使用更多記憶體。重新載入模型後生效。",
+  "modal.model_settings.dump_requests": "Dump Requests",
+  "modal.model_settings.dump_requests_hint": "Write every chat completion request body for this model to the log directory under chat-requests/, for offline replay. Files are not rotated; delete them when done.",
   "modal.model_settings.embedding_audio_max_seconds": "最大音訊長度（秒）",
   "modal.model_settings.embedding_audio_max_seconds_hint": "超過此長度的音訊會被截斷。留空則為 30 秒。受模型上下文限制，最長約 5 分鐘。",
   "modal.model_settings.chat_template_kwargs": "對話範本參數（Kwargs）",

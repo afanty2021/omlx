@@ -551,6 +551,7 @@ class ModelSettingsRequest(BaseModel):
     trust_remote_code: bool | None = None
     embedding_audio_enabled: bool | None = None
     embedding_audio_max_seconds: float | None = Field(default=None, gt=0)
+    dump_requests: bool | None = None
 
     @field_validator("turboquant_kv_bits")
     @classmethod
@@ -3759,6 +3760,8 @@ async def update_model_settings(
         current_settings.embedding_audio_max_seconds = (
             request.embedding_audio_max_seconds
         )
+    if "dump_requests" in sent:
+        current_settings.dump_requests = bool(request.dump_requests)
 
     if is_diffusion_model:
         _sanitize_diffusion_model_settings(current_settings)

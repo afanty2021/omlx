@@ -1535,6 +1535,8 @@
   "modal.model_settings.trust_remote_code_hint": "Позволяет репозиторию модели выполнять произвольный Python-код при загрузке. Включайте только для доверенных авторов.",
   "modal.model_settings.embedding_audio": "Аудиовход",
   "modal.model_settings.embedding_audio_hint": "Загружает аудиокодировщик, чтобы /v1/embeddings принимал аудиоэлементы. Использует больше памяти даже для текстовых запросов. Применяется после перезагрузки модели.",
+  "modal.model_settings.dump_requests": "Dump Requests",
+  "modal.model_settings.dump_requests_hint": "Write every chat completion request body for this model to the log directory under chat-requests/, for offline replay. Files are not rotated; delete them when done.",
   "modal.model_settings.embedding_audio_max_seconds": "Макс. длина аудио (с)",
   "modal.model_settings.embedding_audio_max_seconds_hint": "Более длинное аудио обрезается до этой длины. Оставьте пустым для 30 с. Контекст модели ограничивает её примерно 5 минутами.",
   "modal.model_settings.chat_template_kwargs": "Параметры шаблона чата",

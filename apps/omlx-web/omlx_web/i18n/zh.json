@@ -1535,6 +1535,8 @@
   "modal.model_settings.trust_remote_code_hint": "允许模型仓库在加载时运行任意 Python 代码。请仅对可信的发布者启用。",
   "modal.model_settings.embedding_audio": "音频输入",
   "modal.model_settings.embedding_audio_hint": "加载音频编码器，使 /v1/embeddings 接受音频条目。即使只发送文本也会占用更多内存。重新加载模型后生效。",
+  "modal.model_settings.dump_requests": "转储请求",
+  "modal.model_settings.dump_requests_hint": "将该模型的每个 chat completion 请求体写入日志目录下的 chat-requests/，用于离线回放。文件不会轮转；用完后请手动删除。",
   "modal.model_settings.embedding_audio_max_seconds": "最大音频长度（秒）",
   "modal.model_settings.embedding_audio_max_seconds_hint": "超过此长度的音频会被截断。留空则为 30 秒。受模型上下文限制，最长约 5 分钟。",
   "modal.model_settings.chat_template_kwargs": "聊天模板参数",

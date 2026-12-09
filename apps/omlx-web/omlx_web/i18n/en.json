@@ -1535,6 +1535,8 @@
   "modal.model_settings.trust_remote_code_hint": "Lets the model repo run arbitrary Python at load. Only enable for trusted publishers.",
   "modal.model_settings.embedding_audio": "Audio Input",
   "modal.model_settings.embedding_audio_hint": "Load the audio encoder so /v1/embeddings accepts audio items. Uses more memory even for text-only requests. Applies after the model reloads.",
+  "modal.model_settings.dump_requests": "Dump Requests",
+  "modal.model_settings.dump_requests_hint": "Write every chat completion request body for this model to the log directory under chat-requests/, for offline replay. Files are not rotated; delete them when done.",
   "modal.model_settings.embedding_audio_max_seconds": "Max Audio Length (s)",
   "modal.model_settings.embedding_audio_max_seconds_hint": "Longer audio is cut at this length. Leave empty for 30 s. The model context caps it at about 5 minutes.",
   "modal.model_settings.chat_template_kwargs": "Chat Template Kwargs",

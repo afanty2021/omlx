@@ -5,6 +5,7 @@ import asyncio
 import json
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -1885,6 +1886,57 @@ def test_chat_completion_returns_token_logprobs(
     assert content[0]["top_logprobs"] == [
         {"token": "x", "logprob": -3.0, "bytes": [120]}
     ]
+
+
+@pytest.mark.parametrize("write_fails", [False, True])
+def test_chat_completion_dumps_request_body(
+    monkeypatch, prepared_chat_engine, tmp_path, write_fails
+):
+    engine = prepared_chat_engine
+    engine.preflight_chat = AsyncMock()
+    engine.chat = AsyncMock(return_value=GenerationOutput(text="Hello"))
+    pool = _mock_pool()
+    pool.preload_pinned_models = AsyncMock()
+    pool.check_ttl_expirations = AsyncMock()
+    pool.shutdown = AsyncMock()
+    pool.get_entry.return_value = None
+    state = ServerState()
+    state.engine_pool = pool
+    state.global_settings = GlobalSettings(base_path=tmp_path)
+    monkeypatch.setattr(srv, "_server_state", state)
+    monkeypatch.setattr(srv, "get_engine_for_model", AsyncMock(return_value=engine))
+    monkeypatch.setattr(srv, "resolve_model_id", lambda name: name)
+    monkeypatch.setattr(
+        srv,
+        "get_model_settings_for_request",
+        lambda name: ModelSettings(dump_requests=True),
+    )
+    monkeypatch.setattr(srv, "validate_context_window", MagicMock())
+    monkeypatch.setitem(
+        srv.app.dependency_overrides, srv.verify_inference_api_key, lambda: True
+    )
+    if write_fails:
+
+        def fail(self, *args, **kwargs):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(Path, "write_text", fail)
+
+    body = {"model": "test-model", "messages": [{"role": "user", "content": "Hi"}]}
+
+    with TestClient(srv.app, raise_server_exceptions=False) as client:
+        response = client.post("/v1/chat/completions", json=body)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["choices"][0]["message"]["content"] == "Hello"
+    dumps = list((tmp_path / "logs" / "chat-requests").glob("*.json"))
+    assert len(dumps) == (0 if write_fails else 1)
+    if not write_fails:
+        dumped = json.loads(dumps[0].read_text())
+        assert (dumped["model"], dumped["messages"][0]["content"]) == (
+            "test-model",
+            "Hi",
+        )
 
 
 @pytest.mark.parametrize(

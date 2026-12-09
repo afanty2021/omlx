@@ -125,6 +125,9 @@ EXCLUDED_FROM_PROFILES = frozenset(
         # Memory residency of an embedding model's audio tower; explicit per model.
         "embedding_audio_enabled",
         "embedding_audio_max_seconds",
+        # Debug capture writes bodies to this Mac's log directory; never
+        # propagate via profiles.
+        "dump_requests",
     }
 )
 
