@@ -5156,7 +5156,6 @@ def _apply_preserve_thinking_default(
 
 
 async def _dump_chat_request(request: ChatCompletionRequest) -> None:
-    """Write the request body to {log_dir}/chat-requests/ for offline replay."""
     ms = get_model_settings_for_request(request.model)
     if ms is None or not ms.dump_requests:
         return

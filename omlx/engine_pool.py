@@ -3987,9 +3987,8 @@ class EnginePool:
             ):
                 await asyncio.sleep(0.1)
 
-        # Capture the SSD manager before stop(): EngineCore.close() flushes
-        # the hot cache to SSD and drops the scheduler's reference, so only a
-        # clear after stop() also deletes what that flush wrote.
+        # Capture the SSD manager before stop(): close() flushes the hot cache
+        # to SSD and drops the scheduler's reference, so clear must run after.
         ssd_manager = None
         if self._scheduler_config.clear_ssd_cache_on_unload:
             scheduler = self._resolve_scheduler_from_engine(entry.engine)

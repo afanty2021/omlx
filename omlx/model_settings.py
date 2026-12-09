@@ -675,9 +675,8 @@ class ModelSettings:
     # (8192 tokens at 40 ms each); longer inputs get the token-limit error.
     embedding_audio_max_seconds: Optional[float] = None
 
-    # Write every chat completion request body for this model to
-    # {log_dir}/chat-requests/ verbatim, for offline replay. Files are not
-    # rotation-managed; clear the directory when done debugging.
+    # Write every chat completion request body to {log_dir}/chat-requests/ for
+    # offline replay. Files are not rotated; delete them when done debugging.
     dump_requests: bool = False
 
     # Metadata
