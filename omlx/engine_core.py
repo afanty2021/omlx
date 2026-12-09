@@ -1340,9 +1340,6 @@ class EngineCore:
                         try:
                             mx.synchronize()
                             mx.clear_cache()
-                            # Trigger scheduler cleanup for thorough cache clearing
-                            if hasattr(self.scheduler, '_cleanup_after_request'):
-                                self.scheduler._cleanup_after_request()
                         except Exception as e:
                             logger.warning(f"Cache clear failed: {e}")
                         # Small delay to allow Metal to release resources
@@ -1352,9 +1349,6 @@ class EngineCore:
 
             final_output.first_token_at = first_token_at
             return final_output
-
-        # If we exhausted retries, raise the last error
-        raise RuntimeError(f"Metal resource limit exceeded after {max_retries} retries")
 
     def generate_batch_sync(
         self,
