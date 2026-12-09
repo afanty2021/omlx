@@ -2255,21 +2255,6 @@ def resolve_model_id(model_id: str | None) -> str | None:
     if model_id is None:
         return None
 
-    # Claude Code compatibility: map Claude model names to the actual model
-    claude_aliases = {
-        "claude-3-opus": "Qwen3.5-27B-Claude-4.6-Opus-Distilled-MLX-4bit",
-        "claude-3-sonnet": "Qwen3.5-27B-Claude-4.6-Opus-Distilled-MLX-4bit",
-        "claude-3-haiku": "Qwen3.5-27B-Claude-4.6-Opus-Distilled-MLX-4bit",
-        "claude-opus-4": "Qwen3.5-27B-Claude-4.6-Opus-Distilled-MLX-4bit",
-        "claude-sonnet-4": "Qwen3.5-27B-Claude-4.6-Opus-Distilled-MLX-4bit",
-        "claude-haiku-4": "Qwen3.5-27B-Claude-4.6-Opus-Distilled-MLX-4bit",
-    }
-
-    if model_id in claude_aliases:
-        resolved = claude_aliases[model_id]
-        logger.debug(f"Resolved model alias '{model_id}' to '{resolved}'")
-        return resolved
-
     pool = _server_state.engine_pool
     if pool is None:
         return model_id
