@@ -392,7 +392,8 @@ def _dump_request():
     )
 
 
-def test_dump_chat_request_writes_body(tmp_path):
+@pytest.mark.asyncio
+async def test_dump_chat_request_writes_body(tmp_path):
     request = _dump_request()
     state = MagicMock()
     state.global_settings.logging.get_log_dir.return_value = tmp_path
@@ -404,14 +405,15 @@ def test_dump_chat_request_writes_body(tmp_path):
             omlx.server, "get_model_settings_for_request", return_value=ms
         ),
     ):
-        omlx.server._dump_chat_request(request)
+        await omlx.server._dump_chat_request(request)
 
     dumps = list((tmp_path / "chat-requests").glob("*.json"))
     assert len(dumps) == 1
     assert json.loads(dumps[0].read_text()) == request.model_dump(mode="json")
 
 
-def test_dump_chat_request_skips_when_disabled(tmp_path):
+@pytest.mark.asyncio
+async def test_dump_chat_request_skips_when_disabled(tmp_path):
     state = MagicMock()
     state.global_settings.logging.get_log_dir.return_value = tmp_path
 
@@ -423,7 +425,7 @@ def test_dump_chat_request_skips_when_disabled(tmp_path):
             return_value=ModelSettings(),
         ),
     ):
-        omlx.server._dump_chat_request(_dump_request())
+        await omlx.server._dump_chat_request(_dump_request())
 
     assert not (tmp_path / "chat-requests").exists()
 
