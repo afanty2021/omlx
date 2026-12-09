@@ -529,24 +529,29 @@ def test_root_and_canonical_mtp_weights_are_rejected():
 
 
 def test_qwen_vlm_outer_load_weights_remaps_root_mtp(monkeypatch):
-    from omlx.patches.mlx_vlm_mtp import qwen35_vlm_runtime
+    from mlx import nn
     from mlx_vlm.models import qwen3_5 as q35_outer
 
-    class FakeModel:
-        def load_weights(self, weights, strict=True):
-            self.received_weights = weights
-            self.received_strict = strict
-            return "loaded"
+    from omlx.patches.mlx_vlm_mtp import qwen35_vlm_runtime
+
+    class FakeModel(nn.Module):
+        pass
 
     monkeypatch.setattr(q35_outer, "Model", FakeModel)
     qwen35_vlm_runtime._patch_vlm_outer_model_load_weights()
+    base_calls = []
 
+    def record(self, weights, strict=True):
+        base_calls.append((dict(weights), strict))
+        return "loaded"
+
+    monkeypatch.setattr(nn.Module, "load_weights", record)
+    weight = object()
     model = FakeModel()
     model.language_model = SimpleNamespace(mtp=object())
 
-    assert model.load_weights([("mtp.fc.weight", object())], strict=False) == "loaded"
-    assert model.received_weights[0][0] == "language_model.mtp.fc.weight"
-    assert model.received_strict is False
+    assert model.load_weights([("mtp.fc.weight", weight)], strict=False) == "loaded"
+    assert base_calls == [({"language_model.mtp.fc.weight": weight}, False)]
 
 
 def test_dense_vlm_runtime_return_hidden_uses_language_model_output_contract():
@@ -938,6 +943,32 @@ def test_moe_vlm_sanitize_stacks_mtp_experts_beyond_backbone_count(
     pfx = "language_model.mtp.layers.0.mlp"
     assert result[f"{pfx}.switch_mlp.gate_proj.weight"].shape[0] == 4
     assert not any(".experts." in k for k in result)
+
+
+def test_dense_vlm_load_weights_wrapper_keeps_wrappers_installed_later(monkeypatch):
+    from mlx import nn
+    from mlx_vlm.models import qwen3_5 as q35_outer
+
+    from omlx.patches.mlx_vlm_mtp import qwen35_vlm_runtime
+
+    cls = q35_outer.Model
+    # Start from the stock class: no wrapper of its own, patch flag off.
+    monkeypatch.setattr(cls, "load_weights", nn.Module.load_weights, raising=False)
+    monkeypatch.setattr(cls, "_omlx_mtp_norm_repair_patched", False, raising=False)
+    qwen35_vlm_runtime._patch_vlm_outer_model_load_weights()
+    base_load_weights = nn.Module.load_weights
+    seen = []
+
+    def load_weights_installed_later(self, weights, strict=True):
+        seen.append(self)
+        return base_load_weights(self, weights, strict=strict)
+
+    monkeypatch.setattr(nn.Module, "load_weights", load_weights_installed_later)
+    module = nn.Module()
+
+    cls.load_weights(module, [])
+
+    assert seen == [module]
 
 
 def test_qwen35_moe_mtp_head_uses_mtp_expert_counts():

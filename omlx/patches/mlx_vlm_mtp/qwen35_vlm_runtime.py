@@ -99,8 +99,6 @@ def _patch_vlm_outer_model_load_weights() -> None:
     if getattr(cls, "_omlx_mtp_norm_repair_patched", False):
         return
 
-    original_load_weights = cls.load_weights
-
     def load_weights(self, weights, strict=True):
         from ..mlx_lm_mtp.norm_repair import repair_legacy_head_norms
 
@@ -109,7 +107,9 @@ def _patch_vlm_outer_model_load_weights() -> None:
             weights, _ = repair_legacy_head_norms(weights)
         except Exception:
             logger.warning("MTP head-norm repair failed", exc_info=True)
-        return original_load_weights(self, weights, strict=strict)
+        # Resolve the base at call time: process-wide wrappers such as the oQh
+        # load hook may rebind nn.Module.load_weights after this patch is applied.
+        return nn.Module.load_weights(self, weights, strict=strict)
 
     cls.load_weights = load_weights
     cls._omlx_mtp_norm_repair_patched = True
