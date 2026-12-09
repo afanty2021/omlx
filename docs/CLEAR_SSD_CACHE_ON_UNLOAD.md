@@ -155,15 +155,19 @@ if __name__ == "__main__":
 
 ```python
 # 在模型卸载流程中的位置：
-async def _unload_engine(self, model_id: str) -> None:
-    # 1. 清理 SSD cache（如果启用）
-    if self._scheduler_config.clear_ssd_cache_on_unload:
-        ssd_manager.clear()
+async def _stop_and_unload_engine(self, model_id: str) -> None:
+    # 1. stop 之前捕获 manager（stop 内部的 close() 会 flush hot cache
+    #    并把 scheduler 上的引用置 None）
+    ssd_manager = scheduler.paged_ssd_cache_manager
 
-    # 2. 停止引擎
+    # 2. 停止引擎（flush 完成后才能清干净）
     await entry.engine.stop()
 
-    # 3. 内存清理
+    # 3. 清理 SSD cache（如果启用）
+    if ssd_manager is not None:
+        deleted = await asyncio.to_thread(ssd_manager.clear)
+
+    # 4. 内存清理
     mx.clear_cache()
     # ...
 ```
@@ -172,12 +176,9 @@ async def _unload_engine(self, model_id: str) -> None:
 
 ```python
 try:
-    # 安全地访问嵌套属性
-    async_core = getattr(entry.engine, "_engine", None)
-    if async_core is not None:
-        core = getattr(async_core, "engine", None)
-        # ...
-        ssd_manager.clear()
+    # 通过现成的 _resolve_scheduler_from_engine 拿 scheduler，
+    # 再读 paged_ssd_cache_manager
+    deleted = await asyncio.to_thread(ssd_manager.clear)
 except Exception as e:
     # 记录警告但不中断卸载流程
     logger.warning(f"Failed to clear SSD cache: {e}")

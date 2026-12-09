@@ -2570,6 +2570,41 @@ class TestEnginePoolAsync:
 
         mock_engine.stop.assert_called_once()
         assert pool.current_model_memory < initial_memory
+
+    @pytest.mark.asyncio
+    async def test_unload_clears_ssd_after_stop(self, pool_with_mock_engines):
+        """The SSD clear runs on the manager captured before stop(): close()
+        flushes the hot cache to SSD and drops the scheduler's reference, so
+        only a post-stop clear deletes what that flush wrote."""
+        pool = pool_with_mock_engines
+        pool._scheduler_config.clear_ssd_cache_on_unload = True
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        engine, scheduler = self._engine_with_scheduler(executor)
+        events = []
+
+        async def stop(**kwargs):
+            events.append("stop")
+            scheduler.paged_ssd_cache_manager = None
+
+        engine.stop = stop
+        scheduler.paged_ssd_cache_manager = SimpleNamespace(
+            clear=lambda: events.append("clear") or 2
+        )
+        self._add_entry(pool, "batched", engine)
+
+        with (
+            patch("omlx.engine_pool.gc", MagicMock()),
+            patch("omlx.engine_pool.mx") as mock_mx,
+            patch("omlx.engine_pool.get_mlx_executor", return_value=None),
+            patch("asyncio.sleep", new_callable=AsyncMock),
+        ):
+            mock_mx.get_active_memory.return_value = 0
+            mock_mx.synchronize = MagicMock()
+            mock_mx.clear_cache = MagicMock()
+            await pool._stop_and_unload_engine("batched")
+
+        executor.shutdown(wait=True)
+        assert events == ["stop", "clear"]
         assert pool._entries["model-a"].engine is None
 
     @pytest.mark.asyncio

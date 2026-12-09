@@ -3987,32 +3987,14 @@ class EnginePool:
             ):
                 await asyncio.sleep(0.1)
 
-        # Clear SSD cache if configured (before stopping engine)
-        # This prevents cache from interfering with subsequent model loads
+        # Capture the SSD manager before stop(): EngineCore.close() flushes
+        # the hot cache to SSD and drops the scheduler's reference, so only a
+        # clear after stop() also deletes what that flush wrote.
+        ssd_manager = None
         if self._scheduler_config.clear_ssd_cache_on_unload:
-            try:
-                # Access SSD cache manager through engine's scheduler
-                async_core = getattr(entry.engine, "_engine", None)
-                if async_core is not None:
-                    core = getattr(async_core, "engine", None)
-                    if core is not None:
-                        scheduler = getattr(core, "scheduler", None)
-                        if scheduler is not None:
-                            ssd_manager = getattr(scheduler, "paged_ssd_cache_manager", None)
-                            if ssd_manager is not None:
-                                # Off the event loop: clear() deletes files
-                                # synchronously and can take seconds on a
-                                # large cache.
-                                deleted = await asyncio.to_thread(
-                                    ssd_manager.clear
-                                )
-                                logger.info(
-                                    f"Cleared SSD cache for {model_id}: {deleted} files"
-                                )
-            except Exception as e:
-                logger.warning(
-                    f"Failed to clear SSD cache for {model_id}: {e}"
-                )
+            scheduler = self._resolve_scheduler_from_engine(entry.engine)
+            if scheduler is not None:
+                ssd_manager = scheduler.paged_ssd_cache_manager
 
         try:
             await entry.engine.stop(
@@ -4033,6 +4015,15 @@ class EnginePool:
                 self._wake_process_memory_enforcer()
                 raise
             logger.warning(f"Error stopping engine for {model_id}: {e}")
+
+        if ssd_manager is not None:
+            try:
+                # Off the event loop: clear() deletes files synchronously and
+                # can take seconds on a large cache.
+                deleted = await asyncio.to_thread(ssd_manager.clear)
+                logger.info(f"Cleared SSD cache for {model_id}: {deleted} files")
+            except Exception as e:
+                logger.warning(f"Failed to clear SSD cache for {model_id}: {e}")
 
         # #1595: the immediate-abort stop() above tears the engine down without the normal
         # per-request completion callbacks, so a non-streaming engine's active_requests
