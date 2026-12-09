@@ -17,6 +17,7 @@ from omlx.model_settings import (
     resolve_lora_conflicts,
     resolve_qwen35_prefill_conflicts,
     resolve_vlm_mtp_conflicts,
+    specprefill_draft,
 )
 
 
@@ -907,6 +908,15 @@ def test_ced_is_on_until_saved_off_and_a8_off_until_saved_on():
     assert not ced_prefill_on({"deepseek_v41_ced_prefill_enabled": False})
     # Unset values are not written, so they stay distinguishable.
     assert "a8_prefill_enabled" not in settings.to_dict()
+
+
+def test_specprefill_draft_expands_a_home_relative_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    settings = {"specprefill_enabled": True, "specprefill_draft_model": "~/d"}
+    assert specprefill_draft(settings) == str(tmp_path / "d")
+    settings["specprefill_draft_model"] = "z-lab/d"
+    assert specprefill_draft(settings) == "z-lab/d"
+    assert specprefill_draft(None) is None
 
 
 def test_oq_a8_and_ane_prefill_cannot_both_be_enabled():
