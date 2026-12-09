@@ -2570,6 +2570,7 @@ class TestEnginePoolAsync:
 
         mock_engine.stop.assert_called_once()
         assert pool.current_model_memory < initial_memory
+        assert pool._entries["model-a"].engine is None
 
     @pytest.mark.asyncio
     async def test_unload_clears_ssd_after_stop(self, pool_with_mock_engines):
@@ -2605,7 +2606,6 @@ class TestEnginePoolAsync:
 
         executor.shutdown(wait=True)
         assert events == ["stop", "clear"]
-        assert pool._entries["model-a"].engine is None
 
     @pytest.mark.asyncio
     async def test_shutdown_unloads_all(self, pool_with_mock_engines):
