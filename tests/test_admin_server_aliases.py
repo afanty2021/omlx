@@ -1048,11 +1048,12 @@ class TestUpdateGlobalSettingsEmbeddingBatchSize:
         assert "embedding_batch_size" in exc_info.value.detail
         gs.save.assert_not_called()
 
-    def test_does_not_hot_apply_embedding_batch_size_when_validation_fails(self):
-        gs = MagicMock()
-        gs.scheduler = self._make_scheduler_settings()
-        gs.validate.return_value = ["invalid unrelated setting"]
-        gs.save.return_value = None
+    def test_does_not_hot_apply_embedding_batch_size_when_validation_fails(
+        self, tmp_path
+    ):
+        gs = GlobalSettings(base_path=tmp_path)
+        gs.scheduler.embedding_batch_size = 32
+        gs.validate = lambda: ["invalid unrelated setting"]
         pool = SimpleNamespace(apply_embedding_batch_size=AsyncMock())
         server_state = SimpleNamespace(engine_pool=pool)
         request = GlobalSettingsRequest(embedding_batch_size=5)
@@ -1073,7 +1074,7 @@ class TestUpdateGlobalSettingsEmbeddingBatchSize:
         assert exc_info.value.status_code == 400
         pool.apply_embedding_batch_size.assert_not_awaited()
         assert gs.scheduler.embedding_batch_size == 32
-        gs.save.assert_not_called()
+        assert not (tmp_path / "settings.json").exists()
 
     def test_does_not_mutate_embedding_batch_size_when_api_key_is_invalid(self):
         gs = MagicMock()
@@ -1102,21 +1103,25 @@ class TestUpdateGlobalSettingsEmbeddingBatchSize:
         assert gs.scheduler.embedding_batch_size == 32
         gs.save.assert_not_called()
 
-    def test_does_not_hot_apply_embedding_batch_size_when_save_fails(self):
-        gs = MagicMock()
-        gs.scheduler = self._make_scheduler_settings()
-        gs.validate.return_value = []
-        gs.save.side_effect = OSError("disk full")
+    def test_does_not_hot_apply_embedding_batch_size_when_save_fails(
+        self, tmp_path, monkeypatch
+    ):
+        gs = GlobalSettings(base_path=tmp_path)
+        gs.scheduler.embedding_batch_size = 32
+        save_mock = AsyncMock(side_effect=OSError("disk full"))
+        monkeypatch.setattr(admin_routes, "_save_global_settings_async", save_mock)
+        monkeypatch.delenv("HF_ENDPOINT", raising=False)
         pool = SimpleNamespace(apply_embedding_batch_size=AsyncMock())
-        server_state = SimpleNamespace(engine_pool=pool)
-        request = GlobalSettingsRequest(embedding_batch_size=5)
+        request = GlobalSettingsRequest(
+            embedding_batch_size=5, hf_endpoint="https://hf-mirror.com"
+        )
 
         with (
             _patched_global_settings(gs),
             patch.object(
                 omlx.server,
                 "_server_state",
-                server_state,
+                SimpleNamespace(engine_pool=pool),
             ),
         ):
             with pytest.raises(HTTPException) as exc_info:
@@ -1127,19 +1132,82 @@ class TestUpdateGlobalSettingsEmbeddingBatchSize:
         assert exc_info.value.status_code == 500
         pool.apply_embedding_batch_size.assert_not_awaited()
         assert gs.scheduler.embedding_batch_size == 32
+        assert not gs.huggingface.endpoint
+        assert os.environ.get("HF_ENDPOINT") is None
+        save_mock.assert_awaited_once()
+
+
+class TestUpdateGlobalSettingsRejectedUpdate:
+    """update_global_settings: a rejected update rolls back what it applied."""
+
+    def test_rejected_update_leaves_no_trace(self, tmp_path, monkeypatch):
+        gs = GlobalSettings(base_path=tmp_path)
+        monkeypatch.delenv("HF_ENDPOINT", raising=False)
+        request = GlobalSettingsRequest(
+            hf_endpoint="https://hf-mirror.com",
+            tls_enabled=True,
+            tls_cert_file="/nonexistent/cert.pem",
+            tls_key_file="/nonexistent/key.pem",
+        )
+        with _patched_global_settings(gs):
+            with pytest.raises(HTTPException) as exc_info:
+                asyncio.run(
+                    admin_routes.update_global_settings(request=request, is_admin=True)
+                )
+
+            assert exc_info.value.status_code == 400
+            assert os.environ.get("HF_ENDPOINT") is None
+            assert gs.tls.enabled is False
+            assert not gs.huggingface.endpoint
+            assert not (tmp_path / "settings.json").exists()
+
+            # The stale validate() state did not wedge the next update.
+            asyncio.run(
+                admin_routes.update_global_settings(
+                    request=GlobalSettingsRequest(hf_endpoint="https://hf-mirror.com"),
+                    is_admin=True,
+                )
+            )
+        assert gs.huggingface.endpoint == "https://hf-mirror.com"
+        os.environ.pop("HF_ENDPOINT", None)
+
+    def test_rejected_update_restores_pre_existing_env_values(
+        self, tmp_path, monkeypatch
+    ):
+        gs = GlobalSettings(base_path=tmp_path)
+        monkeypatch.setenv("HF_TOKEN", "old-token")
+        monkeypatch.setenv("HF_ENDPOINT", "old-endpoint")
+        request = GlobalSettingsRequest(
+            hf_token="new-token",
+            hf_endpoint="https://hf-mirror.com",
+            tls_enabled=True,
+            tls_cert_file="/nonexistent/cert.pem",
+            tls_key_file="/nonexistent/key.pem",
+        )
+        with (
+            _patched_global_settings(gs),
+            pytest.raises(HTTPException) as exc_info,
+        ):
+            asyncio.run(
+                admin_routes.update_global_settings(request=request, is_admin=True)
+            )
+
+        assert exc_info.value.status_code == 400
+        assert os.environ["HF_TOKEN"] == "old-token"
+        assert os.environ["HF_ENDPOINT"] == "old-endpoint"
 
 
 class TestUpdateGlobalSettingsMaxConcurrentRequests:
     """update_global_settings: saving and hot-applying max concurrent requests."""
 
-    def _setup(self, validate_errors=()):
+    def _setup(self):
         gs = MagicMock()
         gs.scheduler = SimpleNamespace(
             max_concurrent_requests=1,
             embedding_batch_size=32,
             chunked_prefill=False,
         )
-        gs.validate.return_value = list(validate_errors)
+        gs.validate.return_value = []
         gs.save.return_value = None
         return gs, SimpleNamespace(apply_max_concurrent_requests=AsyncMock())
 
@@ -1172,8 +1240,11 @@ class TestUpdateGlobalSettingsMaxConcurrentRequests:
         assert "max_concurrent_requests" not in result["runtime_applied"]
         pool.apply_max_concurrent_requests.assert_not_awaited()
 
-    def test_does_not_hot_apply_when_validation_fails(self):
-        gs, pool = self._setup(validate_errors=["invalid max_concurrent_requests"])
+    def test_does_not_hot_apply_when_validation_fails(self, tmp_path):
+        gs = GlobalSettings(base_path=tmp_path)
+        gs.scheduler.max_concurrent_requests = 1
+        gs.validate = lambda: ["invalid max_concurrent_requests"]
+        pool = SimpleNamespace(apply_max_concurrent_requests=AsyncMock())
 
         with pytest.raises(HTTPException) as exc_info:
             self._save(gs, pool, 0)
@@ -1181,7 +1252,7 @@ class TestUpdateGlobalSettingsMaxConcurrentRequests:
         assert exc_info.value.status_code == 400
         assert gs.scheduler.max_concurrent_requests == 1
         pool.apply_max_concurrent_requests.assert_not_awaited()
-        gs.save.assert_not_called()
+        assert not (tmp_path / "settings.json").exists()
 
 
 class TestUpdateGlobalSettingsGdnSidecarStateDtype:

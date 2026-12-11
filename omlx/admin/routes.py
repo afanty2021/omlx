@@ -10,6 +10,7 @@ This module provides HTTP routes for the admin panel including:
 
 import asyncio
 import copy
+import dataclasses
 import inspect
 import json
 import logging
@@ -121,6 +122,7 @@ from ..settings import (
     SPLASH_KV_FORMATS,
     SPLASH_MAX_CONCURRENT_REQUESTS,
     ConcurrentPriority,
+    GlobalSettings,
     SubKeyEntry,
     burst_decode_env,
 )
@@ -5382,6 +5384,26 @@ def _global_settings_response(global_settings):
     }
 
 
+def _restore_global_settings(
+    live: GlobalSettings,
+    snapshot: GlobalSettings,
+    env: dict[str, str | None],
+) -> None:
+    for field in dataclasses.fields(live):
+        current = getattr(live, field.name)
+        saved = getattr(snapshot, field.name)
+        if dataclasses.is_dataclass(current):
+            for sub in dataclasses.fields(current):
+                setattr(current, sub.name, getattr(saved, sub.name))
+        else:
+            setattr(live, field.name, saved)
+    for name, value in env.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+
+
 @router.post("/api/global-settings")
 async def update_global_settings(
     request: GlobalSettingsRequest,
@@ -5472,9 +5494,31 @@ async def update_global_settings(
     # Track which settings were applied at runtime
     runtime_applied: list[str] = []
     pending_embedding_batch_size: int | None = None
-    previous_embedding_batch_size: int | None = None
     pending_max_concurrent_requests: int | None = None
-    previous_max_concurrent_requests: int | None = None
+
+    # The apply section mutates the live settings and the process
+    # environment in place; keep a snapshot so a rejected update can be
+    # rolled back.
+    settings_snapshot = copy.deepcopy(global_settings)
+    env_snapshot = {
+        name: os.environ.get(name)
+        for name in (
+            "HF_TOKEN",
+            "HF_ENDPOINT",
+            "MODELSCOPE_DOMAIN",
+            "HTTP_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "NO_PROXY",
+            "no_proxy",
+            "REQUESTS_CA_BUNDLE",
+            "SSL_CERT_FILE",
+            "OMLX_QWEN35_ANE_COMPILE_CACHE",
+            "OMLX_DECODE_BURST_MAX_STEPS",
+            "OMLX_DECODE_BURST_BUDGET_SINGLE_S",
+        )
+    }
 
     # Apply server settings
     if request.host is not None:
@@ -5707,9 +5751,6 @@ async def update_global_settings(
             != global_settings.scheduler.max_concurrent_requests
         ):
             # Applied to engines only after validate() and save() succeed.
-            previous_max_concurrent_requests = (
-                global_settings.scheduler.max_concurrent_requests
-            )
             global_settings.scheduler.max_concurrent_requests = (
                 request.max_concurrent_requests
             )
@@ -6553,12 +6594,11 @@ async def update_global_settings(
         else:
             logger.info("Idle timeout disabled")
 
-    # Apply auth settings (API key change)
+    # Apply auth settings (API key change). The inference plane picks the
+    # key up only after the save succeeded, so a rejected update cannot
+    # leave the two planes on different keys.
     if request.api_key is not None:
-        from ..server import _server_state
-
         global_settings.auth.api_key = request.api_key
-        _server_state.api_key = request.api_key
         runtime_applied.append("api_key")
         logger.info("API key updated via admin settings")
 
@@ -6580,7 +6620,6 @@ async def update_global_settings(
         runtime_applied.append("allow_unauthenticated_inference")
 
     if pending_embedding_batch_size is not None:
-        previous_embedding_batch_size = global_settings.scheduler.embedding_batch_size
         global_settings.scheduler.embedding_batch_size = pending_embedding_batch_size
 
     if request.tls_enabled is not None:
@@ -6595,29 +6634,20 @@ async def update_global_settings(
     # Validate settings
     errors = global_settings.validate()
     if errors:
-        if previous_embedding_batch_size is not None:
-            global_settings.scheduler.embedding_batch_size = (
-                previous_embedding_batch_size
-            )
-        if previous_max_concurrent_requests is not None:
-            global_settings.scheduler.max_concurrent_requests = (
-                previous_max_concurrent_requests
-            )
+        _restore_global_settings(global_settings, settings_snapshot, env_snapshot)
         raise HTTPException(status_code=400, detail=errors)
 
     # Persist to file
     try:
         await _save_global_settings_async(global_settings)
     except Exception as e:
-        if previous_embedding_batch_size is not None:
-            global_settings.scheduler.embedding_batch_size = (
-                previous_embedding_batch_size
-            )
-        if previous_max_concurrent_requests is not None:
-            global_settings.scheduler.max_concurrent_requests = (
-                previous_max_concurrent_requests
-            )
+        _restore_global_settings(global_settings, settings_snapshot, env_snapshot)
         raise HTTPException(status_code=500, detail=f"Failed to save settings: {e}")
+
+    if request.api_key is not None:
+        from ..server import _server_state
+
+        _server_state.api_key = request.api_key
 
     if pending_max_concurrent_requests is not None:
         from ..server import _server_state
