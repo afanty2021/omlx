@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 from starlette.datastructures import URL
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 from omlx import server
 from omlx.admin import auth
@@ -22,6 +22,12 @@ _LOOPBACK_CLIENT = SimpleNamespace(
     client=SimpleNamespace(host="127.0.0.1"),
     url=SimpleNamespace(hostname="127.0.0.1"),
     headers={},
+)
+
+_CROSS_SITE_CLIENT = SimpleNamespace(
+    client=SimpleNamespace(host="203.0.113.7"),
+    url=SimpleNamespace(hostname="127.0.0.1", netloc="127.0.0.1:8000"),
+    headers={"origin": "https://evil.example"},
 )
 
 
@@ -772,6 +778,71 @@ class TestUnauthenticatedInference:
         assert client.post("/v1/web/search", json={"query": "example"}).json()["ok"]
         search.assert_awaited_once()
 
+    def test_mcp_rejects_non_local_keyless_requests_with_opt_in(
+        self, configured_server, monkeypatch
+    ):
+        from omlx.api import mcp_routes
+
+        server, _ = configured_server
+        result = SimpleNamespace(
+            tool_name="example", content=[], is_error=False, error_message=None
+        )
+        manager = SimpleNamespace(execute_tool=AsyncMock(return_value=result))
+        monkeypatch.setattr(mcp_routes, "_get_mcp_manager", lambda: manager)
+        client = TestClient(server.app)
+        response = client.post(
+            "/v1/mcp/execute",
+            json={"tool_name": "example", "arguments": {}},
+            headers={"Origin": "https://evil.example"},
+        )
+        assert response.status_code == 401
+        manager.execute_tool.assert_not_awaited()
+
+    def test_mcp_allows_valid_key_from_other_sites_with_opt_in(
+        self, configured_server, monkeypatch
+    ):
+        from omlx.api import mcp_routes
+
+        server, _ = configured_server
+        result = SimpleNamespace(
+            tool_name="example", content=[], is_error=False, error_message=None
+        )
+        manager = SimpleNamespace(execute_tool=AsyncMock(return_value=result))
+        monkeypatch.setattr(mcp_routes, "_get_mcp_manager", lambda: manager)
+        client = TestClient(server.app)
+        response = client.post(
+            "/v1/mcp/execute",
+            json={"tool_name": "example", "arguments": {}},
+            headers={
+                "Origin": "https://evil.example",
+                "Authorization": "Bearer management-key",
+            },
+        )
+        assert response.status_code == 200
+        manager.execute_tool.assert_awaited_once_with("example", {})
+
+    def test_web_routes_reject_non_local_keyless_requests_with_opt_in(
+        self, configured_server, monkeypatch
+    ):
+        from omlx.api import websearch_routes
+
+        server, _ = configured_server
+        search = AsyncMock(return_value={"ok": True, "results": []})
+        monkeypatch.setattr(websearch_routes, "run_web_search", search)
+        monkeypatch.setattr(
+            websearch_routes,
+            "_get_global_settings",
+            lambda: server._server_state.global_settings,
+        )
+        client = TestClient(server.app)
+        response = client.post(
+            "/v1/web/search",
+            json={"query": "example"},
+            headers={"Origin": "https://evil.example"},
+        )
+        assert response.status_code == 401
+        search.assert_not_awaited()
+
     def test_stored_responses_can_be_read_and_deleted(
         self, configured_server, monkeypatch
     ):
@@ -791,9 +862,12 @@ class TestUnauthenticatedInference:
 
         _, settings = configured_server
         assert _verify_ws_api_key(_LOOPBACK_CLIENT, None) is True
+        assert _verify_ws_api_key(_CROSS_SITE_CLIENT, None) is False
+        assert _verify_ws_api_key(_CROSS_SITE_CLIENT, "management-key") is True
         settings.auth.allow_unauthenticated_inference = False
         assert _verify_ws_api_key(_LOOPBACK_CLIENT, None) is False
         assert _verify_ws_api_key(_LOOPBACK_CLIENT, "management-key") is True
+        assert _verify_ws_api_key(_CROSS_SITE_CLIENT, "management-key") is True
 
 
 class TestApiKeyLockout:
@@ -810,7 +884,11 @@ class TestApiKeyLockout:
         monkeypatch.setattr(admin_routes, "_get_global_settings", lambda: settings)
         monkeypatch.setattr(auth, "_web_ui_enabled", True)
         client = TestClient(server.app)
-        ws_client = SimpleNamespace(client=SimpleNamespace(host="testclient"))
+        ws_client = SimpleNamespace(
+            client=SimpleNamespace(host="testclient"),
+            url=SimpleNamespace(hostname="127.0.0.1"),
+            headers={},
+        )
         wrong = {"Authorization": "Bearer wrong-key"}
         good = {"Authorization": "Bearer management-key"}
 
