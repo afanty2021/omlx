@@ -532,6 +532,9 @@ class ModelSettings:
     preserve_thinking: Optional[bool] = (
         None  # Keep <think> blocks in historical turns (None = auto, True when template supports it)
     )
+    history_reasoning: str | None = (
+        None  # "keep" | "drop" | "trim" for echoed-back history reasoning; None = keep
+    )
     cache_reasoning_output: Optional[bool] = (
         None  # Cache <think> output for the next turn (None = auto: when history keeps it)
     )
@@ -687,6 +690,10 @@ class ModelSettings:
     def __post_init__(self) -> None:
         # Profiles retain raw JSON types; engine signatures use repr().
         self.turboquant_kv_bits = normalize_turboquant_kv_bits(self.turboquant_kv_bits)
+        # A hand-edited model_settings.json must not keep the server from
+        # loading; unknown values fall back to the default instead of raising.
+        if self.history_reasoning not in (None, "keep", "drop", "trim"):
+            self.history_reasoning = None
         # The ddtree verify mode was removed; stored settings run as adaptive.
         if self.dflash_verify_mode == "ddtree":
             self.dflash_verify_mode = "adaptive"

@@ -210,6 +210,7 @@ from .api.tool_calling import (
     sanitize_tool_call_markup,
 )
 from .api.utils import (
+    apply_history_reasoning_policy,
     clean_special_tokens,
     detect_and_strip_partial,
     extract_multimodal_content,
@@ -5017,6 +5018,7 @@ def _extract_chat_messages(
     engine: BaseEngine,
     resolved_model: str | None,
     max_tool_result_tokens: int | None,
+    history_reasoning: str | None = None,
 ) -> _ChatTemplateMessages:
     """Convert request messages into the dicts the engine chat template takes."""
     # Extract messages - different engines need different content handling.
@@ -5039,6 +5041,8 @@ def _extract_chat_messages(
     is_vlm = _engine_accepts_images(engine)
     extractor = getattr(engine, "message_extractor", None)
     if extractor is not None:
+        # Model-specific extractors (Harmony, Gemma 4, k2) own their history
+        # shape; the history_reasoning policy does not apply to them.
         extractor_kwargs = {}
         try:
             if "consolidate_system_messages" in inspect.signature(extractor).parameters:
@@ -5059,6 +5063,7 @@ def _extract_chat_messages(
             engine.tokenizer,
             native_reasoning_content=native_reasoning,
             consolidate_system_messages=False,
+            history_reasoning=history_reasoning,
         )
     else:
         messages = extract_text_content(
@@ -5067,6 +5072,7 @@ def _extract_chat_messages(
             engine.tokenizer,
             native_reasoning_content=native_reasoning,
             consolidate_system_messages=False,
+            history_reasoning=history_reasoning,
         )
 
     # Detect and strip partial mode at the API boundary — exactly once,
@@ -5256,7 +5262,11 @@ async def create_chat_completion(
         merged_ct_kwargs, thinking_budget = _merge_chat_template_kwargs(request, ms)
 
         chat_messages = _extract_chat_messages(
-            request, engine, resolved_model, max_tool_result_tokens
+            request,
+            engine,
+            resolved_model,
+            max_tool_result_tokens,
+            history_reasoning=(ms.history_reasoning if ms else None),
         )
         messages = chat_messages.messages
         is_partial = chat_messages.is_partial
@@ -5440,7 +5450,10 @@ async def create_chat_completion(
         # Forward partial-mode decision to the engine explicitly
         chat_kwargs["is_partial"] = is_partial
         chat_kwargs["preserve_reasoning"] = cache_reasoning_output(
-            ms, native_reasoning=native_reasoning, chat_template_kwargs=merged_ct_kwargs
+            ms,
+            native_reasoning=native_reasoning,
+            chat_template_kwargs=merged_ct_kwargs,
+            history_reasoning=(ms.history_reasoning if ms else None),
         )
 
         # SpecPrefill: per-request overrides
@@ -8097,11 +8110,16 @@ async def _prepare_anthropic_prompt(
             native_reasoning_content=native_reasoning,
             consolidate_system_messages=False,
         )
+        apply_history_reasoning_policy(
+            messages, ms.history_reasoning if ms else None
+        )
 
     # Apply model-specific message extraction (e.g. Gemma 4 converts
     # role=tool messages into tool_responses on assistant turns).
     extractor = getattr(engine, "message_extractor", None)
     if extractor is not None:
+        # Model-specific extractors (Harmony, Gemma 4, k2) own their history
+        # shape; the history_reasoning policy does not apply to them.
         extractor_kwargs = {}
         try:
             if "consolidate_system_messages" in inspect.signature(extractor).parameters:
@@ -8324,6 +8342,7 @@ async def create_anthropic_message(
             ms,
             native_reasoning=prompt.native_reasoning,
             chat_template_kwargs=merged_ct_kwargs,
+            history_reasoning=(ms.history_reasoning if ms else None),
         )
         chat_kwargs.update(_cache_store_kwargs(http_request))
         chat_kwargs.update(_specprefill_kwargs(engine, request.model, resolved_model))
@@ -8653,7 +8672,11 @@ async def _tokenize_chat_messages(
     max_tool_result_tokens = ms.max_tool_result_tokens if ms else None
     merged_ct_kwargs, _ = _merge_chat_template_kwargs(chat_request, ms)
     chat_messages = _extract_chat_messages(
-        chat_request, engine, resolved_model, max_tool_result_tokens
+        chat_request,
+        engine,
+        resolved_model,
+        max_tool_result_tokens,
+        history_reasoning=(ms.history_reasoning if ms else None),
     )
     is_partial = chat_messages.is_partial or request.continue_final_message
     tools_for_template = _resolve_template_tools(chat_request, engine, resolved_model)
@@ -8959,6 +8982,10 @@ async def create_response(
         # are NOT called here because convert_responses_input_to_messages() already
         # returns plain dicts in {"role": str, "content": str} format.
         # Those extract functions expect Pydantic Message objects from OpenAI/Anthropic requests.
+        # The history_reasoning policy therefore runs on the converted dicts.
+        apply_history_reasoning_policy(
+            messages, ms.history_reasoning if ms else None
+        )
 
         # Handle text.format (structured output)
         response_format = None
@@ -9155,6 +9182,7 @@ async def create_response(
                 ),
             ),
             chat_template_kwargs=merged_ct_kwargs,
+            history_reasoning=(ms.history_reasoning if ms else None),
         )
         chat_kwargs.update(_cache_store_kwargs(http_request))
         chat_kwargs.update(_specprefill_kwargs(engine, request.model, resolved_model))

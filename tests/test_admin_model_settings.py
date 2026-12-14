@@ -1055,6 +1055,28 @@ async def test_preserve_thinking_and_turboquant_skip_last_are_persisted():
 
 
 @pytest.mark.asyncio
+async def test_history_reasoning_is_persisted_and_cleared():
+    pool, _ = _failed_pool()
+    settings = ModelSettings()
+
+    result = await _update_settings(
+        pool, settings, admin_routes.ModelSettingsRequest(history_reasoning="drop")
+    )
+    assert settings.history_reasoning == "drop"
+    assert result["settings"]["history_reasoning"] == "drop"
+
+    await _update_settings(
+        pool, settings, admin_routes.ModelSettingsRequest(history_reasoning=None)
+    )
+    assert settings.history_reasoning is None
+
+
+def test_history_reasoning_rejects_unknown_values():
+    with pytest.raises(ValueError, match="history_reasoning"):
+        admin_routes.ModelSettingsRequest(history_reasoning="purge")
+
+
+@pytest.mark.asyncio
 async def test_mtp_fixed_depth_is_persisted_and_cleared():
     pool, _ = _failed_pool()
     settings = ModelSettings()

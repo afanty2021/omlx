@@ -1037,3 +1037,36 @@ def test_reranker_context_window_i18n_key_exists_in_every_locale():
     for path in sorted(i18n_dir.glob("*.json")):
         catalog = json.loads(path.read_text())
         assert key in catalog, f"{path.name} is missing {key}"
+
+
+def test_history_reasoning_is_registered_in_the_dashboard_script():
+    js = _dashboard_script()
+    # Profile-field registry is server-side; the script needs modal defaults,
+    # server load, save payload, and the config-defaults reset.
+    assert js.count("history_reasoning") >= 4
+
+
+def test_history_reasoning_control_uses_i18n_keys():
+    html = _model_settings_template()
+    assert 'x-model="modelSettings.history_reasoning"' in html
+    for suffix in ("", "_hint", "_keep", "_drop", "_trim"):
+        assert f"t('modal.model_settings.history_reasoning{suffix}')" in html
+
+
+def test_history_reasoning_i18n_keys_exist_in_every_locale():
+    root = Path(__file__).resolve().parents[1]
+    i18n_dir = root / "omlx_web/i18n"
+    keys = {
+        "modal.model_settings.history_reasoning",
+        "modal.model_settings.history_reasoning_hint",
+        "modal.model_settings.history_reasoning_keep",
+        "modal.model_settings.history_reasoning_drop",
+        "modal.model_settings.history_reasoning_trim",
+    }
+    for path in sorted(i18n_dir.glob("*.json")):
+        catalog = json.loads(path.read_text())
+        missing = keys - set(catalog)
+        assert not missing, f"{path.name} is missing {sorted(missing)}"
+    zh = json.loads((i18n_dir / "zh.json").read_text())
+    assert zh["modal.model_settings.history_reasoning"] == "历史思考"
+    assert zh["modal.model_settings.history_reasoning_trim"] == "仅保留最后一轮"

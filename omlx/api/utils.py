@@ -89,11 +89,16 @@ def cache_reasoning_output(
     *,
     native_reasoning: bool,
     chat_template_kwargs: dict[str, Any] | None,
+    history_reasoning: str | None = None,
 ) -> bool:
     """Whether a reasoning request's output tokens can prefix-match the next turn."""
     forced = getattr(settings, "cache_reasoning_output", None)
     if forced is not None:
         return bool(forced)
+    if history_reasoning in ("drop", "trim"):
+        # The next turn will not render this reasoning, so its output tokens
+        # can never prefix-match a later prompt.
+        return False
     preserve_thinking = (chat_template_kwargs or {}).get("preserve_thinking")
     if preserve_thinking is False:
         return False
@@ -1044,6 +1049,7 @@ def _apply_reasoning_reconstruction(
     content: Any,
     reasoning: str | None,
     native: bool,
+    keep_reasoning: bool = True,
 ) -> tuple[Any, str | None]:
     """Reconstruct reasoning on a historical assistant message.
 
@@ -1057,11 +1063,15 @@ def _apply_reasoning_reconstruction(
     * ``native=False`` — template only parses ``<think>...</think>`` embedded
       in content.  Reasoning is inlined into content as a fallback.
 
+    ``keep_reasoning=False`` drops this message's reasoning entirely: the
+    echoed field is not emitted and an inline ``<think>`` block is stripped
+    from content.
+
     Returns ``(new_content, reasoning_out)`` where ``reasoning_out`` is the
     string to attach as a ``reasoning_content`` field, or ``None`` to skip.
     """
-    if role != "assistant" or not reasoning:
-        if role != "assistant" or not native:
+    if role != "assistant":
+        if not native:
             return content, None
         text = content if isinstance(content, str) else ""
         if isinstance(content, list):
@@ -1070,16 +1080,75 @@ def _apply_reasoning_reconstruction(
         if inline_reasoning:
             return inline_content, inline_reasoning
         return content, None
+
     text = content if isinstance(content, str) else ""
     if isinstance(content, list):
         text = _extract_text_from_content_list(content)
-    # Clients may echo the same reasoning inline and as a field. Keep one copy.
     inline_reasoning, inline_content = extract_thinking(text)
+
+    if not keep_reasoning:
+        # Dropping: the echoed field is not emitted and an inline <think>
+        # block is stripped so it cannot reach the template either way.
+        if inline_reasoning:
+            return inline_content, None
+        return content, None
+
+    if not reasoning:
+        if inline_reasoning:
+            return inline_content, inline_reasoning
+        return content, None
+
+    # Clients may echo the same reasoning inline and as a field. Keep one copy.
     if inline_reasoning and inline_reasoning.strip() == reasoning.strip():
         return (inline_content, reasoning) if native else (text, None)
     if native:
         return text, reasoning
     return f"<think>\n{reasoning}\n</think>\n\n{text}", None
+
+
+def _history_reasoning_keep_flags(
+    messages: list[Message], history_reasoning: str | None
+) -> list[bool]:
+    """Per-message keep flags for echoed reasoning under keep/drop/trim."""
+    if history_reasoning in ("drop", "trim"):
+        last_assistant = -1
+        for i, msg in enumerate(messages):
+            if msg.role == "assistant":
+                last_assistant = i
+        return [
+            history_reasoning == "trim" and i == last_assistant
+            for i in range(len(messages))
+        ]
+    return [True] * len(messages)
+
+
+def apply_history_reasoning_policy(
+    messages: list[dict], history_reasoning: str | None
+) -> list[dict]:
+    """Drop or trim echoed reasoning on converted message dicts in place.
+
+    The extract_text_content / extract_multimodal_content path applies the
+    policy during extraction; converters that already produced message dicts
+    (Anthropic, Responses) call this instead. ``trim`` keeps the reasoning of
+    the last assistant message only.
+    """
+    if history_reasoning not in ("drop", "trim"):
+        return messages
+    last_assistant = -1
+    for i, msg in enumerate(messages):
+        if msg.get("role") == "assistant":
+            last_assistant = i
+    for i, msg in enumerate(messages):
+        if msg.get("role") != "assistant":
+            continue
+        if history_reasoning == "trim" and i == last_assistant:
+            continue
+        msg.pop("reasoning_content", None)
+        content = msg.get("content")
+        if isinstance(content, str) and "<think>" in content:
+            _, stripped = extract_thinking(content)
+            msg["content"] = stripped
+    return messages
 
 
 def extract_text_content(
@@ -1089,6 +1158,7 @@ def extract_text_content(
     native_reasoning_content: bool = False,
     consolidate_system_messages: bool = True,
     model_name: str | None = None,
+    history_reasoning: str | None = None,
 ) -> List[dict]:
     """
     Extract text content from OpenAI-format messages.
@@ -1110,13 +1180,18 @@ def extract_text_content(
             behavior by moving system messages to the front. Server code can
             set this to False and call ``prepare_system_messages_for_template``
             after tools/template kwargs are known.
+        model_name: Model name for model-specific content handling.
+        history_reasoning: ``"drop"`` discards echoed reasoning on every
+            historical assistant message; ``"trim"`` keeps only the last
+            assistant message's. None/``"keep"`` keeps everything.
 
     Returns:
         List of {"role": str, "content": str}
     """
+    keep_flags = _history_reasoning_keep_flags(messages, history_reasoning)
     processed_messages = []
 
-    for msg in messages:
+    for msg, keep_reasoning in zip(messages, keep_flags):
         role = msg.role
         content = msg.content
 
@@ -1125,7 +1200,7 @@ def extract_text_content(
         # <think>...</think> in content.
         reasoning = getattr(msg, "reasoning_content", None)
         content, reasoning_out = _apply_reasoning_reconstruction(
-            role, content, reasoning, native_reasoning_content
+            role, content, reasoning, native_reasoning_content, keep_reasoning
         )
 
         # Normalize "developer" role to "system" (OpenAI API compatibility)
@@ -1279,6 +1354,7 @@ def extract_multimodal_content(
     tokenizer: Any | None = None,
     native_reasoning_content: bool = False,
     consolidate_system_messages: bool = True,
+    history_reasoning: str | None = None,
 ) -> List[dict]:
     """
     Extract content from messages, preserving image_url parts for VLM.
@@ -1293,20 +1369,22 @@ def extract_multimodal_content(
         native_reasoning_content: If True, pass ``reasoning_content`` through
             as a message-level field.  See ``extract_text_content``.
         consolidate_system_messages: See ``extract_text_content``.
+        history_reasoning: See ``extract_text_content``.
 
     Returns:
         List of message dicts. Messages with images have content as list.
     """
+    keep_flags = _history_reasoning_keep_flags(messages, history_reasoning)
     processed_messages = []
 
-    for msg in messages:
+    for msg, keep_reasoning in zip(messages, keep_flags):
         role = msg.role
         content = msg.content
 
         # Reconstruct reasoning (see extract_text_content).
         reasoning = getattr(msg, "reasoning_content", None)
         content, reasoning_out = _apply_reasoning_reconstruction(
-            role, content, reasoning, native_reasoning_content
+            role, content, reasoning, native_reasoning_content, keep_reasoning
         )
 
         if role == "developer":

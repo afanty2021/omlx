@@ -344,6 +344,7 @@
                 embedding_audio_enabled: false,
                 embedding_audio_max_seconds: null,
                 dump_requests: false,
+                history_reasoning: 'keep',
             },
             savingModelSettings: false,
             settingsApply: { open: false, mode: 'optimal', phase: 'input', recipeText: '', result: null, candidates: null, error: '' },
@@ -2408,6 +2409,7 @@
                     embedding_audio_enabled: s.embedding_audio_enabled || false,
                     embedding_audio_max_seconds: s.embedding_audio_max_seconds ?? null,
                     dump_requests: s.dump_requests === true,
+                    history_reasoning: s.history_reasoning || 'keep',
                 };
             },
 
@@ -3782,6 +3784,7 @@
                     trust_remote_code: ms.trust_remote_code,
                     external_engine: ms.external_engine || null,
                     dump_requests: !!ms.dump_requests,
+                    history_reasoning: ms.history_reasoning || 'keep',
                 };
                 // Sent only where the toggle shows, so a hidden setting stays unset.
                 if (ms.deepseek_v41_ced_prefill_supported) {
@@ -4156,6 +4159,7 @@
                         this.modelSettings.mtp_adaptive_max_depth = '';
                         this.modelSettings.trust_remote_code = false;
                         this.modelSettings.dump_requests = false;
+                        this.modelSettings.history_reasoning = 'keep';
                     } else if (response.status === 404) {
                         alert(window.t('js.error.no_config_defaults'));
                     } else if (response.status === 401) {

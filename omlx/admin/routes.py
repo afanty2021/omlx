@@ -471,6 +471,10 @@ class ModelSettingsRequest(BaseModel):
     # Keep  thinking blocks in historical turns (None = auto, True when the
     # template supports it). Mirrors ModelSettings.preserve_thinking.
     preserve_thinking: bool | None = None
+    # Policy for reasoning_content echoed back on history turns: keep all,
+    # drop all, or keep only the last assistant message's. Mirrors
+    # ModelSettings.history_reasoning.
+    history_reasoning: Literal["keep", "drop", "trim"] | None = None
     cache_reasoning_output: bool | None = None
     qwen4_ple_ssd_offload: bool | None = None
     deepseek_v41_engram_ssd_offload: bool | None = None
@@ -3364,6 +3368,8 @@ async def update_model_settings(
         setattr(current_settings, name, value)
     if "preserve_thinking" in sent:
         current_settings.preserve_thinking = request.preserve_thinking
+    if "history_reasoning" in sent:
+        current_settings.history_reasoning = request.history_reasoning
     if "cache_reasoning_output" in sent:
         current_settings.cache_reasoning_output = request.cache_reasoning_output
     if "chat_template_kwargs" in sent:

@@ -56,6 +56,19 @@ class TestModelSettings:
         restored = ModelSettings.from_dict(d)
         assert restored.is_favorite is True
 
+    def test_history_reasoning_default_and_roundtrip(self):
+        assert ModelSettings().history_reasoning is None
+        original = ModelSettings(history_reasoning="trim")
+        d = original.to_dict()
+        assert d["history_reasoning"] == "trim"
+        restored = ModelSettings.from_dict(d)
+        assert restored.history_reasoning == "trim"
+
+    def test_history_reasoning_normalizes_unknown_values(self):
+        # Hand-edited model_settings.json must not break settings load.
+        assert ModelSettings(history_reasoning="purge").history_reasoning is None
+        assert ModelSettings(history_reasoning="").history_reasoning is None
+
     def test_moe_expert_offload_defaults(self):
         """Expert offload is opt-in, at 25% residency."""
         settings = ModelSettings()

@@ -4195,6 +4195,117 @@ class TestCacheReasoningOutput:
         )
 
 
+class TestHistoryReasoningPolicy:
+    """drop/trim of echoed reasoning on history turns (qwen4_moe 3-5k tok/turn bloat)."""
+
+    def _messages(self):
+        return [
+            Message(role="user", content="task"),
+            Message(role="assistant", reasoning_content="R1", content="A1"),
+            Message(role="tool", content="result", tool_call_id="c1"),
+            Message(role="assistant", reasoning_content="R2", content="A2"),
+        ]
+
+    def test_keep_unchanged_by_default(self):
+        for history_reasoning in (None, "keep"):
+            result = extract_text_content(
+                self._messages(),
+                native_reasoning_content=True,
+                history_reasoning=history_reasoning,
+            )
+            assert result[1]["reasoning_content"] == "R1"
+            assert result[3]["reasoning_content"] == "R2"
+
+    def test_drop_removes_every_field(self):
+        result = extract_text_content(
+            self._messages(),
+            native_reasoning_content=True,
+            history_reasoning="drop",
+        )
+        assert all("reasoning_content" not in m for m in result)
+        assert result[1]["content"] == "A1"
+        assert result[3]["content"] == "A2"
+
+    def test_drop_strips_inline_think_block(self):
+        # Clients may inline reasoning into content instead of the field.
+        messages = [Message(role="assistant", content="<think>R</think>A")]
+        result = extract_text_content(
+            messages, native_reasoning_content=True, history_reasoning="drop"
+        )
+        assert result[0]["content"] == "A"
+        assert "reasoning_content" not in result[0]
+
+    def test_trim_keeps_only_last_assistant(self):
+        result = extract_multimodal_content(
+            self._messages(),
+            native_reasoning_content=True,
+            history_reasoning="trim",
+        )
+        assert "reasoning_content" not in result[1]
+        assert result[3]["reasoning_content"] == "R2"
+        assert result[3]["content"] == "A2"
+
+    def test_trim_without_assistant_keeps_nothing(self):
+        messages = [Message(role="user", content="hi")]
+        result = extract_text_content(
+            messages, native_reasoning_content=True, history_reasoning="trim"
+        )
+        assert result == [{"role": "user", "content": "hi"}]
+
+    def test_dict_policy_drop_and_trim(self):
+        from omlx.api.utils import apply_history_reasoning_policy
+
+        dicts = [
+            {"role": "user", "content": "task"},
+            {"role": "assistant", "content": "A1", "reasoning_content": "R1"},
+            {"role": "assistant", "content": "<think>R2</think>A2"},
+        ]
+        apply_history_reasoning_policy(dicts, "drop")
+        assert all("reasoning_content" not in m for m in dicts)
+        assert dicts[2]["content"] == "A2"
+
+        dicts = [
+            {"role": "assistant", "content": "A1", "reasoning_content": "R1"},
+            {"role": "assistant", "content": "A2", "reasoning_content": "R2"},
+        ]
+        apply_history_reasoning_policy(dicts, "trim")
+        assert "reasoning_content" not in dicts[0]
+        assert dicts[1]["reasoning_content"] == "R2"
+
+    def test_dict_policy_keep_is_noop(self):
+        from omlx.api.utils import apply_history_reasoning_policy
+
+        dicts = [{"role": "assistant", "content": "A", "reasoning_content": "R"}]
+        apply_history_reasoning_policy(dicts, None)
+        apply_history_reasoning_policy(dicts, "keep")
+        assert dicts[0]["reasoning_content"] == "R"
+
+    @pytest.mark.parametrize("mode", ["drop", "trim"])
+    def test_cache_reasoning_output_disabled_by_policy(self, mode):
+        # The next turn will not render this reasoning, so its output tokens
+        # can never prefix-match a later prompt.
+        assert (
+            cache_reasoning_output(
+                ModelSettings(),
+                native_reasoning=True,
+                chat_template_kwargs={},
+                history_reasoning=mode,
+            )
+            is False
+        )
+
+    def test_explicit_cache_setting_beats_policy(self):
+        assert (
+            cache_reasoning_output(
+                ModelSettings(cache_reasoning_output=True),
+                native_reasoning=True,
+                chat_template_kwargs={},
+                history_reasoning="drop",
+            )
+            is True
+        )
+
+
 class TestFindLoneSurrogate:
     def test_reports_lone_surrogate_path_and_accepts_paired(self):
         part = {"type": "text", "text": "hi \U0001f600"}
