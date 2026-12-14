@@ -3,6 +3,7 @@
 
 import asyncio
 import json
+import logging
 import threading
 import time
 from pathlib import Path
@@ -2309,3 +2310,93 @@ def test_nonstream_recovery_reads_reasoning_the_prompt_opened():
     assert srv._nonstream_recovery_text(
         extraction, content, output, tok, tools, start_in_thinking=True
     ) == (None, False)
+
+
+@pytest.mark.asyncio
+async def test_chat_stream_usage_reports_tool_markup_residue():
+    from omlx.api.openai_models import ChatCompletionRequest, Message, StreamOptions
+    from omlx.server import stream_chat_completion
+
+    degraded = "Done.\n</parameter>\n</parameter>\n</parameter>\n</function>"
+
+    class _ResidueEngine:
+        tokenizer = None
+
+        async def stream_chat(self, messages, **kwargs):
+            yield GenerationOutput(
+                text=degraded,
+                new_text=degraded,
+                prompt_tokens=10,
+                cached_tokens=0,
+                completion_tokens=9,
+                finished=True,
+                finish_reason="stop",
+            )
+
+    request = ChatCompletionRequest(
+        model="model",
+        messages=[Message(role="user", content="hello")],
+        stream=True,
+        stream_options=StreamOptions(include_usage=True),
+    )
+    payloads = []
+    async for chunk in stream_chat_completion(
+        _ResidueEngine(),
+        [{"role": "user", "content": "hello"}],
+        request,
+        response_id="cc-1",
+    ):
+        body = chunk.removeprefix("data: ").strip()
+        if body != "[DONE]":
+            payloads.append(json.loads(body))
+
+    usage = payloads[-1]["usage"]
+    assert usage["tool_markup_residue_count"] == 4
+
+
+@pytest.mark.asyncio
+async def test_chat_completion_usage_reports_tool_markup_residue(
+    monkeypatch, prepared_chat_engine, caplog
+):
+    degraded = "Done.\n</parameter>\n</function>"
+    engine = prepared_chat_engine
+    engine.preflight_chat = AsyncMock()
+    engine.chat = AsyncMock(
+        return_value=GenerationOutput(
+            text=degraded,
+            prompt_tokens=10,
+            cached_tokens=0,
+            completion_tokens=8,
+            finished=True,
+            finish_reason="stop",
+        )
+    )
+    pool = _mock_pool()
+    pool.preload_pinned_models = AsyncMock()
+    pool.check_ttl_expirations = AsyncMock()
+    pool.shutdown = AsyncMock()
+    pool.get_entry.return_value = None
+    state = ServerState()
+    state.engine_pool = pool
+    monkeypatch.setattr(srv, "_server_state", state)
+    monkeypatch.setattr(srv, "get_engine_for_model", AsyncMock(return_value=engine))
+    monkeypatch.setattr(srv, "resolve_model_id", lambda name: name)
+    monkeypatch.setattr(srv, "get_model_settings_for_request", lambda name: None)
+    monkeypatch.setattr(srv, "validate_context_window", MagicMock())
+    monkeypatch.setitem(
+        srv.app.dependency_overrides, srv.verify_inference_api_key, lambda: True
+    )
+    body = {
+        "model": "test-model",
+        "messages": [{"role": "user", "content": "Hi"}],
+    }
+
+    with (
+        caplog.at_level(logging.WARNING, logger="omlx.server"),
+        TestClient(srv.app, raise_server_exceptions=False) as client,
+    ):
+        response = client.post("/v1/chat/completions", json=body)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["usage"]["tool_markup_residue_count"] == 2
+    assert "Tool markup residue in content" in caplog.text

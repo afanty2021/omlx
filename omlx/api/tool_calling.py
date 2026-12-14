@@ -4266,3 +4266,26 @@ def build_json_system_prompt(
         return prompt
 
     return None
+
+
+# Fragments of the model's own tool-call markup that leaked into visible
+# content. Healthy turns never show them there: envelopes that parse as tool
+# calls are suppressed, and prose about tool calling uses different wording.
+# A degraded long-context turn emits them with finish_reason=stop (the broken
+# markup never parses), so this count is the only observable signal of that
+# failure mode. Counting only -- callers decide what to do with it, and a
+# user asking the model to document the markup format is a benign false hit.
+TOOL_MARKUP_RESIDUE_MARKERS = (
+    "</tool_call>",
+    "</parameter>",
+    "</function>",
+    "<tool_call>",
+    "<function=",
+)
+
+
+def count_tool_markup_residue(text: str) -> int:
+    """Count tool-call markup fragments visible in content text."""
+    if not text:
+        return 0
+    return sum(text.count(marker) for marker in TOOL_MARKUP_RESIDUE_MARKERS)

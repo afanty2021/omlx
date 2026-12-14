@@ -71,6 +71,11 @@ class TestUsageExtendedFields:
         assert usage.prompt_tokens_details is None
         assert usage.time_to_first_token is None
 
+    def test_tool_markup_residue_defaults_zero_and_survives_exclude_none(self):
+        usage = Usage(prompt_tokens=10, completion_tokens=5)
+        assert usage.tool_markup_residue_count == 0
+        assert usage.model_dump(exclude_none=True)["tool_markup_residue_count"] == 0
+
     def test_usage_with_timing(self):
         usage = Usage(
             prompt_tokens=100,

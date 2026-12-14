@@ -43,6 +43,7 @@ from omlx.api.tool_calling import (
     _wrap_naked_function_calls,
     build_json_system_prompt,
     convert_tools_for_template,
+    count_tool_markup_residue,
     enrich_tool_params_for_gemma4,
     extract_json_from_text,
     extract_tool_calls_with_thinking,
@@ -6221,3 +6222,21 @@ def test_think_tags_in_the_answer_survive_for_leading_thinking_models(
     cleaned, calls = parse_tool_calls("Strip ``<think>...</think>`` spans.", tok, None)
     assert calls is None
     assert cleaned == expected
+
+
+class TestCountToolMarkupResidue:
+    """Degraded long-context turns leak tool markup into visible content."""
+
+    def test_clean_text_counts_zero(self):
+        assert count_tool_markup_residue("") == 0
+        assert count_tool_markup_residue("a plain answer about tools") == 0
+
+    def test_counts_degraded_turn_fragments(self):
+        # Signature of the observed 2026-12-13 collapse: redundant close tags
+        # after the content, finish_reason=stop on the wire.
+        text = "Done.\n</p>\n</parameter>\n</parameter>\n</parameter>\n</function>\n</tool_call>"
+        assert count_tool_markup_residue(text) == 5
+
+    def test_counts_open_markers(self):
+        assert count_tool_markup_residue("<tool_call>x</tool_call>") == 2
+        assert count_tool_markup_residue("<function=get_weather>") == 1

@@ -202,6 +202,7 @@ from .api.tool_calling import (
     ToolCallStreamFilter,
     build_json_system_prompt,
     convert_tools_for_template,
+    count_tool_markup_residue,
     enrich_tool_params_for_gemma4,
     extract_tool_calls_with_thinking,
     parse_json_output,
@@ -5654,6 +5655,14 @@ async def create_chat_completion(
             reasoning_token_count = _estimate_reasoning_tokens(
                 engine.tokenizer, cleaned_thinking, output.completion_tokens
             )
+            tool_markup_residue = count_tool_markup_residue(cleaned_text)
+            if tool_markup_residue:
+                logger.warning(
+                    "Tool markup residue in content: count=%d, finish_reason=%s "
+                    "(likely degraded long-context turn)",
+                    tool_markup_residue,
+                    finish_reason,
+                )
 
             return ChatCompletionResponse(
                 model=request.model,
@@ -5685,6 +5694,7 @@ async def create_chat_completion(
                     completion_tokens_details=CompletionTokensDetails(
                         reasoning_tokens=reasoning_token_count,
                     ),
+                    tool_markup_residue_count=tool_markup_residue,
                     model_load_duration=(
                         round(model_load_duration, 2)
                         if model_load_duration > 1.0
@@ -7476,6 +7486,14 @@ async def stream_chat_completion(
             model_id=resolved_model or request.model,
             request_duration=total_duration,
         )
+        tool_markup_residue = count_tool_markup_residue(cleaned_text)
+        if tool_markup_residue:
+            logger.warning(
+                "Tool markup residue in content: count=%d, finish_reason=%s "
+                "(likely degraded long-context turn)",
+                tool_markup_residue,
+                finish_reason,
+            )
         speed_duration = total_duration if is_diffusion else gen_duration
         tokens_per_sec = (
             last_output.completion_tokens / speed_duration if speed_duration > 0 else 0
@@ -7524,6 +7542,7 @@ async def stream_chat_completion(
                     completion_tokens_details=CompletionTokensDetails(
                         reasoning_tokens=reasoning_token_count,
                     ),
+                    tool_markup_residue_count=tool_markup_residue,
                     model_load_duration=(
                         round(model_load_duration, 2)
                         if model_load_duration > 1.0

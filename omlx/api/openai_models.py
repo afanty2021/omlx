@@ -507,6 +507,11 @@ class Usage(BaseUsage):
     generation_duration: Optional[float] = None
     prompt_tokens_per_second: Optional[float] = None
     generation_tokens_per_second: Optional[float] = None
+    # oMLX extension. Tool-call markup fragments (</tool_call>, </parameter>,
+    # ...) that leaked into the visible content. A degraded long-context turn
+    # emits these with finish_reason=stop, so the count is the only reliable
+    # signal; 0 on healthy turns.
+    tool_markup_residue_count: int = 0
 
 
 class ChatCompletionResponse(BaseModel):
