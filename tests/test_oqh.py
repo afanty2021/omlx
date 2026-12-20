@@ -267,13 +267,11 @@ def test_gather_qmm_matches_one_expert_matmul(bits):
     rows, cols, experts = 64, 512, 3
     mx.random.seed(bits)
     sg = _signs("w", cols)
-    gram = mx.eye(cols)[None]
     we = mx.random.normal((experts, rows, cols)) * 0.05
-    pe, re, _, _ = quantize.quantize(
-        we, mx.broadcast_to(gram, (experts, cols, cols)), bits, sg, 512
-    )
+    expert_parts = _quantize(we, bits, sg, 512)
+    pe, re = expert_parts["weight"], expert_parts["rscale"]
     x = mx.random.normal((4, cols)).astype(mx.bfloat16)
-    xr = quantize.rotate(x, sg, 512).astype(mx.bfloat16)
+    xr = _rotate(x, sg, 512).astype(mx.bfloat16)
     idx = mx.array([2, 0, 1, 2])
 
     got = fast.gather_qmm(xr, pe, re, idx, bits)
@@ -281,7 +279,7 @@ def test_gather_qmm_matches_one_expert_matmul(bits):
     for i, e in enumerate((2, 0, 1, 2)):
         ref_e = (
             x[i : i + 1].astype(mx.float32)
-            @ quantize.dequantize(pe[e], re[e], bits, sg, 512).T
+            @ _dequantize({"weight": pe[e], "rscale": re[e]}, bits, sg, 512).T
         )
         assert _rel(got[i : i + 1], ref_e) < 0.02
 
@@ -295,13 +293,11 @@ def test_gather_qmm_batched_conventions():
     bits = 6
     mx.random.seed(9)
     sg = _signs("w", cols)
-    gram = mx.eye(cols)[None]
     we = mx.random.normal((experts, rows, cols)) * 0.05
-    pe, re, _, _ = quantize.quantize(
-        we, mx.broadcast_to(gram, (experts, cols, cols)), bits, sg, 512
-    )
+    expert_parts = _quantize(we, bits, sg, 512)
+    pe, re = expert_parts["weight"], expert_parts["rscale"]
     x = mx.random.normal((4, cols)).astype(mx.bfloat16)
-    xr = quantize.rotate(x, sg, 512).astype(mx.bfloat16)
+    xr = _rotate(x, sg, 512).astype(mx.bfloat16)
     idx = mx.array([2, 0, 1, 2])
 
     per_row = fast.gather_qmm(xr[:, None, :], pe, re, idx, bits)
@@ -309,14 +305,14 @@ def test_gather_qmm_batched_conventions():
     for i, e in enumerate((2, 0, 1, 2)):
         ref_e = (
             x[i : i + 1].astype(mx.float32)
-            @ quantize.dequantize(pe[e], re[e], bits, sg, 512).T
+            @ _dequantize({"weight": pe[e], "rscale": re[e]}, bits, sg, 512).T
         )
         assert _rel(per_row[i], ref_e) < 0.02
 
     # Sorted prefill: slot s runs R=3 rows against expert idx[s].
     slab_idx = mx.array([1, 2])
     xs = mx.random.normal((2, 3, cols)).astype(mx.bfloat16)
-    xs_rot = quantize.rotate(xs.reshape(-1, cols), sg, 512).astype(mx.bfloat16)
+    xs_rot = _rotate(xs.reshape(-1, cols), sg, 512).astype(mx.bfloat16)
     xs_rot = xs_rot.reshape(2, 3, cols)
     slabs = fast.gather_qmm(xs_rot, pe, re, slab_idx, bits)
     assert slabs.shape == (2, 3, rows)
@@ -324,7 +320,7 @@ def test_gather_qmm_batched_conventions():
         for r in range(3):
             ref = (
                 xs[s, r : r + 1].astype(mx.float32)
-                @ quantize.dequantize(pe[e], re[e], bits, sg, 512).T
+                @ _dequantize({"weight": pe[e], "rscale": re[e]}, bits, sg, 512).T
             )
             assert _rel(slabs[s, r : r + 1], ref) < 0.02
 

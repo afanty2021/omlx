@@ -958,8 +958,10 @@ def test_dense_vlm_load_weights_wrapper_keeps_wrappers_installed_later(monkeypat
     from omlx.patches.mlx_vlm_mtp import qwen35_vlm_runtime
 
     cls = q35_outer.Model
-    # Start from the stock class: no wrapper of its own, patch flag off.
-    monkeypatch.setattr(cls, "load_weights", nn.Module.load_weights, raising=False)
+    # Start from the stock class: no load_weights in the class dict (the
+    # patch captures cls.__dict__ entries verbatim), patch flag off.
+    if "load_weights" in cls.__dict__:
+        monkeypatch.delattr(cls, "load_weights")
     monkeypatch.setattr(cls, "_omlx_mtp_norm_repair_patched", False, raising=False)
     qwen35_vlm_runtime._patch_vlm_outer_model_load_weights()
     base_load_weights = nn.Module.load_weights
@@ -970,7 +972,7 @@ def test_dense_vlm_load_weights_wrapper_keeps_wrappers_installed_later(monkeypat
         return base_load_weights(self, weights, strict=strict)
 
     monkeypatch.setattr(nn.Module, "load_weights", load_weights_installed_later)
-    module = nn.Module()
+    module = cls.__new__(cls)
 
     cls.load_weights(module, [])
 
