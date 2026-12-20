@@ -62,6 +62,7 @@ VLM_MODEL_TYPES = {
     "phi3_v",
     "paligemma",
     "mistral3",
+    "mistral_large5",
     "pixtral",
     "molmo",
     "molmo2",
@@ -72,6 +73,7 @@ VLM_MODEL_TYPES = {
     "unlimited_ocr",
     "dots_ocr",
     "glm_ocr",
+    "paddleocr_vl",
     "minimax_m3_vl",
     "minicpmv",
     "minicpmv4_7",
@@ -83,6 +85,7 @@ VLM_MODEL_TYPES = {
     # mlx-lm's Inkling 2 module served through the VLM engine adapter.
     "inkling2",
     "inkling2_loop",
+    "bailing_moe_v3_vl",
     "muse_glimmer",
     "muse_spark",
     "glm5_next",
@@ -95,12 +98,14 @@ VLM_MODEL_TYPES = {
 # models and adapts their language model to oMLX's scheduler.
 VLM_NATIVE_TEXT_MODEL_TYPES = {
     "cohere2_moe",
+    "minicpm5_moe",
     "flint",
     # Same mlx-vlm text tower as LFM3-VL, LFM3-Audio and LFM3-Omni.
     "lfm3",
     # mlx-lm ships its own deepseek_v41 without the oMLX cache and kernels.
     "deepseek_v41",
     "ernie5_5_moe",
+    "mistral_large5",
     "glm5_next",
     # Hy4 and Hy4-flash: text-only conversions have no mlx-lm module either.
     "hy_v4_vl",
@@ -256,6 +261,8 @@ EMBEDDING_ARCHITECTURES = {
     "SiglipVisionModel",
     "SiglipTextModel",
     "EmbeddingGemma2Model",  # via mlx-vlm; has vision_config, checked before VLM
+    "Ministral3Model",
+    "Ministral3BidirectionalModel",
 }
 
 # Supported reranker architectures

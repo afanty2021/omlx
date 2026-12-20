@@ -810,6 +810,7 @@ class EngineCore:
         benchmark_trace: bool = False,
         benchmark_ane_sequence_length: int = 0,
         tools: list[dict[str, Any]] | None = None,
+        bypass_prefix_cache: bool = False,
     ) -> str:
         """
         Add a request for processing.
@@ -849,6 +850,7 @@ class EngineCore:
             vlm_cache_key_start=vlm_cache_key_start,
             vlm_cache_key_ranges=vlm_cache_key_ranges,
             skip_cache_store=skip_cache_store,
+            bypass_prefix_cache=bypass_prefix_cache,
             preserve_reasoning=preserve_reasoning,
             benchmark_trace=benchmark_trace,
             benchmark_ane_sequence_length=benchmark_ane_sequence_length,
@@ -1044,16 +1046,22 @@ class EngineCore:
             advice = f"{advice}."
         ceiling_label = f"{binding} ceiling" if binding != "effective" else "ceiling"
         for rid in request_ids:
+            request = requests.get(rid)
             self.scheduler.abort_request(rid)
             collector = self._output_collectors.get(rid)
             if collector is not None:
+                phase = (
+                    "during generation"
+                    if request is not None and request.num_output_tokens
+                    else "mid-prefill"
+                )
                 # Name the watermark that actually tripped; printing only the
                 # ceiling reads as "usage below limit yet aborted" (#2321).
                 if reason is not None:
                     error_msg = reason
                 elif watermark > 0 and ceiling > 0:
                     error_msg = (
-                        f"Request aborted: process memory limit exceeded "
+                        f"Request aborted {phase}: process memory limit exceeded "
                         f"(usage {usage_gb:.1f} GB, abort threshold "
                         f"(hard watermark) {watermark_gb:.1f} GB, "
                         f"{ceiling_label} {ceiling_gb:.1f} GB). "
@@ -1061,14 +1069,14 @@ class EngineCore:
                     )
                 elif ceiling > 0:
                     error_msg = (
-                        f"Request aborted: process memory limit exceeded "
+                        f"Request aborted {phase}: process memory limit exceeded "
                         f"(usage {usage_gb:.1f} GB, "
                         f"{ceiling_label} {ceiling_gb:.1f} GB). "
                         f"{advice}"
                     )
                 else:
                     error_msg = (
-                        f"Request aborted: process memory limit exceeded "
+                        f"Request aborted {phase}: process memory limit exceeded "
                         f"(usage {usage_gb:.1f} GB). "
                         f"{advice}"
                     )
