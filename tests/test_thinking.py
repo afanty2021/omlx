@@ -8,6 +8,7 @@ from tokenizers import decoders
 
 from omlx.api.thinking import (
     BudgetTokenPieces,
+    _UNCLOSED_THINKING_NOTE,
     ThinkingParser,
     extract_thinking,
     leading_thinking_only,
@@ -65,11 +66,12 @@ class TestExtractThinking:
     def test_open_tag_no_close_recovers_as_content(self):
         """Model opened ``<think>`` but never closed it — non-streaming
         path treats the body as content (matching the streaming
-        recovery in ThinkingParser.finish())."""
+        recovery in ThinkingParser.finish()), marked with the
+        recovery note."""
         from omlx.api.thinking import extract_thinking
         thinking, content = extract_thinking("<think>\nthe whole answer body")
         assert thinking == ""
-        assert content == "the whole answer body"
+        assert content == _UNCLOSED_THINKING_NOTE + "\n\nthe whole answer body"
 
     def test_partial_no_open_tag(self):
         """Content before </think> without <think> tag (scheduler prefix case)."""
@@ -283,7 +285,9 @@ class TestThinkingParser:
         # Live thinking deltas streamed normally during the response.
         assert "Hello world" in thinking
         assert "body of the response" in thinking
-        # Recovery: same text re-emitted as content at finish().
+        # Recovery: same text re-emitted as content at finish(), marked so
+        # an interrupted answer is not mistaken for a real one.
+        assert content.startswith(_UNCLOSED_THINKING_NOTE)
         assert "Hello world" in content
         assert "body of the response" in content
         # No tag literals leaked into either panel.
@@ -381,7 +385,7 @@ class TestThinkingParser:
         parser.feed("never closed")
         t, c = parser.finish()
         assert t == ""
-        assert c == "the whole answer never closed"
+        assert c == _UNCLOSED_THINKING_NOTE + "\n\nthe whole answer never closed"
 
     def test_default_recovery_still_works(self):
         """Regression guard for the legacy recovery branch — default
@@ -391,7 +395,7 @@ class TestThinkingParser:
         parser.feed("<think>open but never closed")
         t, c = parser.finish()
         assert t == ""
-        assert c == "open but never closed"
+        assert c == _UNCLOSED_THINKING_NOTE + "\n\nopen but never closed"
 
 
 class TestCleanSpecialTokens:
@@ -522,7 +526,11 @@ def test_leading_only_thinking_keeps_later_tags_in_the_answer(
         ),
         # An unclosed block that ended normally is still recovered as the
         # answer, as ThinkingParser.finish() does for streams.
-        ("never closed", False, ("", "never closed")),
+        (
+            "never closed",
+            False,
+            ("", _UNCLOSED_THINKING_NOTE + "\n\nnever closed"),
+        ),
         # An opener already present is kept, not doubled.
         ("<think>echoed</think>answer", False, ("echoed", "answer")),
         ("\n<think>echoed</think>answer", False, ("echoed", "answer")),

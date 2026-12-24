@@ -10,11 +10,14 @@ their chain-of-thought reasoning in <think>...</think> tags.
 """
 
 import json
+import logging
 import re
 from collections.abc import Callable, Sequence
 from typing import List, Optional, Tuple
 
 from ..utils.tokenizer import is_gemma4_model, is_qwen3_model
+
+logger = logging.getLogger(__name__)
 
 # Tags used for thinking blocks
 _OPEN_TAG = "<think>"
@@ -25,6 +28,10 @@ _MINIMAX_OPEN_TAG = "<mm:think>"
 _MINIMAX_CLOSE_TAG = "</mm:think>"
 _HY3_OPEN_TAG = "<think:opensource>"
 _HY3_CLOSE_TAG = "</think:opensource>"
+
+# Prepended to content recovered from an unclosed thinking block so an
+# interrupted reasoning body is not mistaken for a real answer.
+_UNCLOSED_THINKING_NOTE = "[note: unclosed thinking recovered as the answer]"
 
 
 def normalize_think_tags(text: str) -> str:
@@ -219,11 +226,12 @@ def extract_thinking(
     - Partial (no open tag): ``reasoning</think>answer`` → ``("reasoning", "answer")``
     - Empty think: ``<think></think>answer`` → ``("", "answer")``
     - Think only: ``<think>reasoning</think>`` → ``("reasoning", "")``
-    - Malformed (open with no close): ``<think>everything…`` →
-      ``("", "everything…")`` — recovery for V4-style models that
+    - Malformed (open with no close): ``<think>everything...`` →
+      ``("", note + "everything...")`` — recovery for V4-style models that
       occasionally skip the ``</think>`` boundary token. Without this
       fallback the entire body would be classified as thinking and the
-      visible answer would be empty.
+      visible answer would be empty. The recovered body is prefixed with
+      ``_UNCLOSED_THINKING_NOTE``.
 
     With ``truncated=True``, unfinished thinking stays in the thinking channel,
     including a block the prompt opened (``start_in_thinking``).
@@ -294,12 +302,14 @@ def extract_thinking(
             return (thinking, remaining)
 
     # Malformed: <think> opened but never closed. Drop the open tag and
-    # treat the remainder as content so the answer body is not empty.
+    # treat the remainder as content so the answer body is not empty, with
+    # a note that it was recovered from an unclosed thinking block.
     if '<think>' in text and '</think>' not in text:
         idx = text.index('<think>')
         before = text[:idx]
         after = text[idx + _OPEN_LEN:]
-        return ("", (before + after).strip())
+        logger.warning("unclosed thinking block recovered as content")
+        return ("", _UNCLOSED_THINKING_NOTE + "\n\n" + (before + after).strip())
 
     return ("", text)
 
@@ -319,8 +329,12 @@ def _extract_leading_thinking(
     end = body.find(_CLOSE_TAG)
     if end < 0:
         # Unclosed: thinking when cut off by the length limit, otherwise the
-        # same recovery as extract_thinking (the body is the answer).
-        return (body.strip(), "") if truncated else ("", body.strip())
+        # same recovery as extract_thinking (the body is the answer, with
+        # the recovery note).
+        if truncated:
+            return (body.strip(), "")
+        logger.warning("unclosed thinking block recovered as content")
+        return ("", _UNCLOSED_THINKING_NOTE + "\n\n" + body.strip())
     return (body[:end].strip(), body[end + _CLOSE_LEN :].strip())
 
 
@@ -464,7 +478,7 @@ class ThinkingParser:
 
         Should be called when the stream is complete to emit any
         buffered characters that were waiting for potential tag completion.
-        Unless truncated or ended by tool calls, recover an unclosed thinking block as content when no answer was emitted.
+        Unless truncated or ended by tool calls, recover an unclosed thinking block as content when no answer was emitted, prefixed with ``_UNCLOSED_THINKING_NOTE``.
 
         Returns:
             Tuple of (thinking_text, content_text) from remaining buffer
@@ -476,11 +490,12 @@ class ThinkingParser:
         # Recovery: prompt opened a thinking block (or model echoed
         # ``<think>`` itself), the close tag never arrived, and nothing
         # ever streamed as content. Re-emit the accumulated thinking text
-        # as content so the answer body is not empty. The thinking events
-        # already streamed live cannot be retracted, so the client sees
-        # the same text twice — once in the thinking panel, once as the
-        # answer. UX trade-off documented in the chat template plan.
-        # A tool-call turn is not empty, so its reasoning stays in thinking.
+        # as content so the answer body is not empty, with a note that it
+        # was recovered. The thinking events already streamed live cannot
+        # be retracted, so the client sees the same text twice - once in
+        # the thinking panel, once as the answer. UX trade-off documented
+        # in the chat template plan. A tool-call turn is not empty, so its
+        # reasoning stays in thinking.
         if (
             not truncated
             and not has_tool_calls
@@ -490,8 +505,12 @@ class ThinkingParser:
             and self._thinking_accumulated
         ):
             recovered = "".join(self._thinking_accumulated) + partial
+            logger.warning(
+                "unclosed thinking block recovered as content (%d chars)",
+                len(recovered),
+            )
             self._content_emitted = True
-            return ("", recovered)
+            return ("", _UNCLOSED_THINKING_NOTE + "\n\n" + recovered)
 
         if not partial:
             return ("", "")
